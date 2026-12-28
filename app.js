@@ -176,7 +176,7 @@ async function capture(video, square) {
   if (!w) return null;
   const side = Math.min(w, h);
   const sw = square ? side : w, sh = square ? side : h;
-  const scale = Math.min(1, 900 / Math.max(sw, sh));
+  const scale = Math.min(1, (square ? 900 : 1600) / Math.max(sw, sh));
   let best = null, bestScore = -1;
   for (let n = 0; n < 8; n++) {
     const c = document.createElement('canvas');
@@ -201,6 +201,15 @@ function el(tag, props, ...kids) {
 const btn = (label, fn, cls) => el('button', { textContent: label, onclick: fn, className: cls || '' });
 // 画像用の一時URLは読み込み終わったら破棄する
 const img = blob => { const u = URL.createObjectURL(blob); return el('img', { src: u, alt: '', onload: () => URL.revokeObjectURL(u) }); };
+// タッチで画面いっぱいに表示し、もう一度タッチで閉じる
+function zoomable(blob) {
+  const thumb = img(blob);
+  thumb.onclick = () => {
+    const box = el('div', { className: 'zoom', onclick: () => box.remove() }, img(blob), el('span', { textContent: '✖' }));
+    view.append(box);
+  };
+  return thumb;
+}
 function show(...nodes) {
   stopCamera();
   view.replaceChildren(...nodes.filter(Boolean));
@@ -283,7 +292,7 @@ async function bookPage(id) {
     el('div', { className: 'row' },
       btn(s.reads ? '🔁 もういっかい' : '📖 よんだ', async () => { await recordRead(id, 5); beep(); bookPage(id); }, 'big'),
       btn('📸 すきなページ', () => shoot(id, 'page'), 'big')),
-    el('div', { className: 'photos' }, ...photos.filter(p => p.book === id && p.type === 'page').map(p => img(p.blob))),
+    el('div', { className: 'photos' }, ...photos.filter(p => p.book === id && p.type === 'page').map(p => zoomable(p.blob))),
     el('div', { className: 'bottom' }, btn('🏠', home, 'big'))
   );
   say(b.title);
