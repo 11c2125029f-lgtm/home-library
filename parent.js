@@ -22,7 +22,9 @@ const lacking = b => !b.price || !b.isbn || !b.author;
 function thumb(b, photos) {
   const t = tile(b, photos, '', null);
   t.className = 'thumb';
-  if (!t.querySelector('img')) t.textContent = b.title.slice(0, 1);
+  const i = t.querySelector('img');
+  if (!i) t.textContent = b.title.slice(0, 1);
+  else if (i.classList.contains('remote')) i.onerror = () => { t.textContent = b.title.slice(0, 1); };
   return t;
 }
 
@@ -92,7 +94,9 @@ async function detailPage(id) {
     el('section', { className: 'card' },
       el('p', null, b.genre ? el('b', { textContent: b.genre }) : null, ...(b.themes || []).map(t => el('span', { className: 'tag', textContent: t }))),
       el('p', { textContent: b.summary || '概要はまだありません' }),
-      el('small', { textContent: b.infoSrc === 'guess' ? '※書名からの推定です' : b.infoSrc === 'memory' ? '※AIの知識からで、未確認です' : '' })),
+      el('small', { textContent: b.infoSrc === 'guess' ? '※書名からの推定です' : b.infoSrc === 'memory' ? '※AIの知識からで、未確認です' : '' }),
+      el('small', { textContent: editionNote(b) }),
+      el('small', { textContent: COVER_CREDIT })),
     el('table', { className: 'facts' },
       fact('読んだ', `${s.reads}回 ${FACES[s.face] || ''}`),
       fact('値段', b.price ? `${b.price.toLocaleString()}円（税抜）` : '未登録'),

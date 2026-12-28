@@ -257,10 +257,25 @@ function show(...nodes) {
   view.replaceChildren(...nodes.filter(Boolean));
   window.scrollTo(0, 0);
 }
+// 表紙の写真が無い本は、版元ドットコムの画像をリンクで表示する（保存はしない）
+function remoteCover(b) {
+  const isbn = String(b.isbn || '').replace(/-/g, '');
+  if (!/^97[89]\d{10}$/.test(isbn)) return null;
+  const i = el('img', { className: 'remote', alt: b.title, referrerPolicy: 'no-referrer' });
+  // 画像が無い本や、電波が無いときは、書名の表紙に戻す
+  i.onerror = () => i.replaceWith(el('span', { textContent: b.title }));
+  // 無い本には幅50の空の画像が返り、エラーにならないので、大きさでも見分ける
+  i.onload = () => { if (i.naturalWidth <= 50) i.onerror(); };
+  i.src = `https://img.hanmoto.com/bd/img/${isbn}.jpg`;
+  return i;
+}
+const COVER_CREDIT = '表紙の画像：版元ドットコム';
+const editionNote = b => b.edition === 'latest' ? '※版は最新版を仮に採用' : '';
+
 function tile(b, photos, mark, onclick) {
   const hue = Number(b.id.slice(-3)) * 47 % 360;
   const cover = photos.filter(p => p.book === b.id && p.type === 'cover').pop();
-  const t = el('div', { className: 'book', onclick }, cover ? img(cover.blob) : el('span', { textContent: b.title }),
+  const t = el('div', { className: 'book', onclick }, cover ? img(cover.blob) : remoteCover(b) || el('span', { textContent: b.title }),
     el('span', { className: 'mark', textContent: mark || '' }));
   t.style.background = `hsl(${hue},75%,82%)`;
   return t;
@@ -317,6 +332,7 @@ async function home() {
     el('header', null, el('div', { className: 'count', textContent: `📚 ${readNow}／${shelf.length}　🪙 ${yenNow.toLocaleString()}円` }), gear),
     books.length ? null : el('p', { textContent: '⚙️を2秒長押しして、借りた本を取り込んでください。' }),
     ...sections,
+    el('p', { className: 'credit', textContent: COVER_CREDIT }),
     el('div', { className: 'bottom' }, btn('📷 ピッ', pi, 'big'))
   );
   screen = home;
@@ -390,7 +406,8 @@ async function bookPage(id, quiet) {
       el('p', { className: 'note', textContent: [b.ccode && `バーコードの分類：${cLabel(b.ccode)}`,
         b.ndc && `図書館の分類：${b.ndc}${b.ndc.startsWith('726') ? '（絵本）' : ''}`,
         (b.subjects || []).length && `件名：${b.subjects.join('、')}`].filter(Boolean).join('　') }),
-      el('p', { className: 'note', textContent: [b.author, b.infoSrc === 'guess' ? '※書名からの推定' : b.infoSrc === 'memory' ? '※AIの知識から（未確認）' : ''].filter(Boolean).join('　') })),
+      el('p', { className: 'note', textContent: [b.author, b.infoSrc === 'guess' ? '※書名からの推定' : b.infoSrc === 'memory' ? '※AIの知識から（未確認）' : '', editionNote(b)].filter(Boolean).join('　') })),
+    el('p', { className: 'credit', textContent: COVER_CREDIT }),
     el('div', { className: 'bottom' }, btn('🏠', home, 'big'))
   );
   // 録音した直後は、書名を読み上げない
