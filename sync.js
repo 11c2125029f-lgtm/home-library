@@ -49,7 +49,8 @@ async function withUid(store) {
 }
 
 async function syncNow() {
-  if (syncing || !syncConfig()) return;
+  if (!syncConfig()) return;
+  if (syncing) return scheduleSync(); // 同期中の変更は、少し後でもう一度送る
   syncing = true;
   let changed = false;
   try {
@@ -125,15 +126,24 @@ async function shrink(file) {
 function parseReceipt(text) {
   const t = text.normalize('NFKC');
   const day = m => m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : '';
+  // 書名の後ろに付く分類記号や注記を落とす
+  const clean = s => s.replace(/(^|\s)(E|G|GE|\d{3})\s*\/.*$/, '').replace(/\s+(E|G|図書?)\s*$/g, '').trim();
+  const noise = /^(\[|E\b|G\b|\d{3}\/|TEL|小山|ご利用|カード|貸出|計|までに|\d{4}[\/年])|図書館/;
+  const lines = t.split('\n').map(l => l.trim());
   const items = new Map();
-  for (const line of t.split('\n')) {
-    const m = line.match(/(?<!\d)(\d{9})(?!\d)\s*(.*)$/);
-    if (!m) continue;
-    const title = m[2].replace(/\s+(E|G|\d{3})\s*\/.*$/, '').replace(/\s+E\s*$/, '').replace(/\s+図書?\s*$/, '').trim();
-    items.set(m[1], title);
-  }
+  lines.forEach((line, i) => {
+    // 1行に複数冊が並ぶことがあるので、番号の位置で区切る
+    const parts = line.split(/(?<!\d)(\d{9})(?!\d)/);
+    for (let k = 1; k < parts.length; k += 2) {
+      let title = clean(parts[k + 1] || '');
+      const next = lines[i + 1] || '';
+      if (!title && k + 2 >= parts.length && next && !noise.test(next) && !/\d{8,}/.test(next)) title = clean(next);
+      items.set(parts[k], title);
+    }
+  });
+  const total = [...t.matchAll(/計\s*(\d+)\s*件/g)].reduce((a, m) => a + Number(m[1]), 0);
   return { borrowed: day(t.match(/(20\d\d)\/(\d{1,2})\/(\d{1,2})/)),
-    due: day(t.match(/(20\d\d)\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/)), items };
+    due: day(t.match(/(20\d\d)\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/)), items, total };
 }
 
 function receiptPage() {
@@ -144,16 +154,20 @@ function receiptPage() {
   const file = el('input', { type: 'file', accept: 'image/*', multiple: true });
   file.onchange = async () => {
     try {
-      let n = 0;
+      let n = 0, total = 0;
       for (const f of file.files) {
         msg.textContent = `読み取り中… ${++n}／${file.files.length}枚`;
         const r = parseReceipt((await api('ocr', { image: await shrink(f) })).text);
         if (r.borrowed) borrowed.value = r.borrowed;
         if (r.due) due.value = r.due;
-        r.items.forEach((title, id) => items.set(id, title));
+        total += r.total;
+        // 前に借りた本は、登録済みの正しい書名を使う
+        for (const [id, title] of r.items) items.set(id, ((await getBook(id)) || {}).title || title);
       }
       list.value = [...items].map(([id, title]) => `${id} ${title}`).join('\n');
-      msg.textContent = `${items.size}冊を読み取りました。貸出票と見比べて、違う所は直してください。`;
+      const blank = [...items.values()].filter(t => !t).length;
+      msg.textContent = `${items.size}冊を読み取りました。` + (total && total !== items.size ? `貸出票の合計は${total}件なので、足りない本を追加してください。` : '') +
+        (blank ? `書名が空の行が${blank}つあります。` : '') + '貸出票と見比べて、違う所は直してください。';
     } catch (e) { msg.textContent = '読み取れません: ' + e.message; }
     file.value = '';
   };
