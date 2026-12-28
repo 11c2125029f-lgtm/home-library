@@ -90,11 +90,15 @@ function beep() {
 }
 function say(text) {
   if (!window.speechSynthesis) return;
-  speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'ja-JP';
+  // 何も読んでいないのに止める命令を送ると、直後の読み上げが消える端末がある
+  if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+  speechSynthesis.resume(); // 一時停止のまま固まった場合に備える
   speechSynthesis.speak(u);
 }
+// iPhoneは、最初の読み上げを画面に触れた瞬間に始めないと、以後も鳴らないことがある
+addEventListener('pointerdown', () => { if (window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance('')); }, { once: true, capture: true });
 
 /* ---------- カメラと読み取り ---------- */
 let cam = { run: 0, stream: null, zxing: null };
@@ -269,7 +273,6 @@ function remoteCover(b) {
   i.src = `https://img.hanmoto.com/bd/img/${isbn}.jpg`;
   return i;
 }
-const COVER_CREDIT = '表紙の画像：版元ドットコム';
 const editionNote = b => b.edition === 'latest' ? '※版は最新版を仮に採用' : '';
 
 function tile(b, photos, mark, onclick) {
@@ -332,7 +335,6 @@ async function home() {
     el('header', null, el('div', { className: 'count', textContent: `📚 ${readNow}／${shelf.length}　🪙 ${yenNow.toLocaleString()}円` }), gear),
     books.length ? null : el('p', { textContent: '⚙️を2秒長押しして、借りた本を取り込んでください。' }),
     ...sections,
-    el('p', { className: 'credit', textContent: COVER_CREDIT }),
     el('div', { className: 'bottom' }, btn('📷 ピッ', pi, 'big'))
   );
   screen = home;
@@ -407,7 +409,6 @@ async function bookPage(id, quiet) {
         b.ndc && `図書館の分類：${b.ndc}${b.ndc.startsWith('726') ? '（絵本）' : ''}`,
         (b.subjects || []).length && `件名：${b.subjects.join('、')}`].filter(Boolean).join('　') }),
       el('p', { className: 'note', textContent: [b.author, b.infoSrc === 'guess' ? '※書名からの推定' : b.infoSrc === 'memory' ? '※AIの知識から（未確認）' : '', editionNote(b)].filter(Boolean).join('　') })),
-    el('p', { className: 'credit', textContent: COVER_CREDIT }),
     el('div', { className: 'bottom' }, btn('🏠', home, 'big'))
   );
   // 録音した直後は、書名を読み上げない
