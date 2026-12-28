@@ -46,6 +46,7 @@ async function importLoan(data) {
     b.price = b.price || price || 0;
     b.author = b.author || author || '';
     if (!b.loans.some(l => l.borrowed === data.b)) b.loans.push({ borrowed: data.b, due: data.d, returned: '' });
+    b.loans.sort((x, y) => x.borrowed.localeCompare(y.borrowed));
     await put('books', b);
   }
   return data.books.length;
@@ -225,24 +226,54 @@ function tile(b, photos, mark, onclick) {
 }
 
 /* ---------- 子どもの画面 ---------- */
+// 開いている日付の区切り（本の画面から戻っても保つ）
+const openGroups = new Set();
+const localDay = iso => new Date(iso).toLocaleDateString('sv-SE');
+const jpDate = d => `${Number(d.slice(0, 4))}年${Number(d.slice(5, 7))}月${Number(d.slice(8))}日`;
+
 async function home() {
   const [books, events, photos] = await Promise.all([all('books'), all('events'), all('photos')]);
   const st = stateOf(events);
   const shelf = books.filter(onLoan);
-  const read = shelf.filter(b => st[b.id] && st[b.id].reads);
-  const yen = read.reduce((a, b) => a + (b.price || 0), 0);
   const gear = btn('⚙️', null, 'sub');
   let hold; // 親の画面は2秒の長押しで開く
   gear.onpointerdown = () => { hold = setTimeout(parent, 2000); };
   gear.onpointerup = gear.onpointerleave = gear.onpointercancel = () => clearTimeout(hold);
   gear.oncontextmenu = e => e.preventDefault();
+
+  // 借りた日ごとにまとめる
+  const groups = new Map();
+  for (const b of books) {
+    for (const loan of b.loans) {
+      if (!groups.has(loan.borrowed)) groups.set(loan.borrowed, []);
+      groups.get(loan.borrowed).push({ b, loan });
+    }
+  }
+  let readNow = 0, yenNow = 0;
+  const sections = [...groups.keys()].sort().reverse().map((date, i) => {
+    let read = 0, yen = 0;
+    const tiles = groups.get(date).map(({ b, loan }) => {
+      // この貸出の期間に読んだかどうか
+      const n = events.filter(e => e.book === b.id && e.type === 'read' &&
+        localDay(e.at) >= loan.borrowed && (!loan.returned || localDay(e.at) <= loan.returned)).length;
+      if (n) { read++; yen += b.price || 0; }
+      const face = st[b.id] && st[b.id].face;
+      return tile(b, photos, n ? (face ? FACES[face] : '⭐') : '', () => bookPage(b.id));
+    });
+    const borrowing = groups.get(date).some(x => !x.loan.returned);
+    if (borrowing) { readNow += read; yenNow += yen; }
+    const box = el('details', { open: openGroups.has(date) || (!openGroups.size && i === 0) },
+      el('summary', null, `📅 ${jpDate(date)}${borrowing ? '　📖' : ''}`,
+        el('small', { textContent: `よんだ ${read}／${tiles.length}冊　🪙 ${yen.toLocaleString()}円${borrowing ? '' : '　かえしたよ'}` })),
+      el('div', { className: 'shelf' }, ...tiles));
+    box.ontoggle = () => { if (box.open) openGroups.add(date); else openGroups.delete(date); };
+    return box;
+  });
+
   show(
-    el('header', null, el('div', { className: 'count', textContent: `📚 ${read.length}／${shelf.length}　🪙 ${yen.toLocaleString()}円` }), gear),
-    shelf.length ? null : el('p', { textContent: '⚙️を2秒長押しして、借りた本を取り込んでください。' }),
-    el('div', { className: 'shelf' }, ...shelf.map(b => {
-      const s = st[b.id] || {};
-      return tile(b, photos, s.face ? FACES[s.face] : (s.reads ? '⭐' : ''), () => bookPage(b.id));
-    })),
+    el('header', null, el('div', { className: 'count', textContent: `📚 ${readNow}／${shelf.length}　🪙 ${yenNow.toLocaleString()}円` }), gear),
+    books.length ? null : el('p', { textContent: '⚙️を2秒長押しして、借りた本を取り込んでください。' }),
+    ...sections,
     el('div', { className: 'bottom' }, btn('📷 ピッ', pi, 'big'))
   );
 }
@@ -290,7 +321,7 @@ async function bookPage(id) {
     el('div', { className: 'row' }, ...Object.entries(FACES).map(([k, f]) =>
       btn(f, async () => { await addEvent(id, 'face', k); beep(); bookPage(id); }, 'big sub' + (s.face === k ? ' on' : '')))),
     el('div', { className: 'row' },
-      btn(s.reads ? '🔁 もういっかい' : '📖 よんだ', async () => { await recordRead(id, 5); beep(); bookPage(id); }, 'big'),
+      onLoan(b) && btn(s.reads ? '🔁 もういっかい' : '📖 よんだ', async () => { await recordRead(id, 5); beep(); bookPage(id); }, 'big'),
       btn('📸 すきなページ', () => shoot(id, 'page'), 'big')),
     el('div', { className: 'photos' }, ...photos.filter(p => p.book === id && p.type === 'page').map(p => zoomable(p.blob))),
     el('div', { className: 'bottom' }, btn('🏠', home, 'big'))
