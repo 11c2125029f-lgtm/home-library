@@ -332,6 +332,11 @@ async function bookPage(id) {
       onLoan(b) && btn(s.reads ? '🔁 もういっかい' : '📖 よんだ', async () => { await recordRead(id, 5); beep(); bookPage(id); }, 'big'),
       btn('📸 すきなページ', () => shoot(id, 'page'), 'big')),
     el('div', { className: 'photos' }, ...photos.filter(p => p.book === id && p.type === 'page').map(p => zoomable(p.blob))),
+    // 親向けの本の情報。確かでないものは、その旨を添える
+    b.genre && el('div', { className: 'info' },
+      el('p', null, el('b', { textContent: b.genre }), ...(b.themes || []).map(t => el('span', { className: 'tag', textContent: t }))),
+      el('p', { textContent: b.summary || '' }),
+      el('p', { className: 'note', textContent: [b.author, b.infoSrc === 'guess' ? '※書名からの推定' : b.infoSrc === 'memory' ? '※AIの知識から（未確認）' : ''].filter(Boolean).join('　') })),
     el('div', { className: 'bottom' }, btn('🏠', home, 'big'))
   );
   say(b.title);
