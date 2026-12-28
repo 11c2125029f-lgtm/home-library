@@ -1,0 +1,187 @@
+// 自分のGoogleドライブ(中継スクリプト)との同期。接続先と合言葉はこの端末にだけ保存する
+'use strict';
+
+const syncConfig = () => JSON.parse(localStorage.getItem('sync') || 'null');
+let syncing = false, syncTimer, syncStatus = '';
+
+// 「OLS1:」+ base64(JSON) の接続コードを保存する
+function pairWith(code) {
+  const c = JSON.parse(atob(code.trim().slice(5)));
+  if (!code.trim().startsWith('OLS1:') || !c.key || !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(c.url)) {
+    throw new Error('接続コードが違います');
+  }
+  localStorage.setItem('sync', JSON.stringify({ url: c.url, key: c.key }));
+}
+
+async function api(action, body) {
+  const c = syncConfig();
+  if (!c) throw new Error('まだつないでいません');
+  const r = await fetch(c.url, { method: 'POST', body: JSON.stringify({ ...body, key: c.key, action }) });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error);
+  return j;
+}
+
+function scheduleSync() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncNow, 2000);
+}
+
+function mergeBook(a, b) {
+  if (!a) return b;
+  const newer = (b.updated || 0) >= (a.updated || 0) ? b : a;
+  const older = newer === b ? a : b;
+  const out = { ...older };
+  for (const k in newer) if (newer[k]) out[k] = newer[k];
+  const loans = {};
+  for (const l of older.loans.concat(newer.loans)) {
+    loans[l.borrowed] = { borrowed: l.borrowed, due: l.due, returned: l.returned || (loans[l.borrowed] || {}).returned || '' };
+  }
+  out.loans = Object.keys(loans).sort().map(d => loans[d]);
+  return out;
+}
+
+// uidが無い記録・写真に番号を振る
+async function withUid(store) {
+  const rows = await all(store);
+  for (const r of rows) if (!r.uid) { r.uid = crypto.randomUUID(); await put(store, r); }
+  return rows;
+}
+
+async function syncNow() {
+  if (syncing || !syncConfig()) return;
+  syncing = true;
+  let changed = false;
+  try {
+    const events = await withUid('events');
+    const res = await api('sync', { books: await all('books'), events: events.map(({ key, ...e }) => e) });
+    for (const remote of res.books) {
+      const local = await getBook(remote.id);
+      const merged = mergeBook(local, remote);
+      if (JSON.stringify(local) !== JSON.stringify(merged)) { await put('books', merged); changed = true; }
+    }
+    const haveE = new Set((await withUid('events')).map(e => e.uid));
+    for (const e of res.events) if (!haveE.has(e.uid)) { await put('events', e); changed = true; }
+
+    const photos = await withUid('photos');
+    const onServer = new Set(res.photos.map(p => p.uid));
+    for (const p of photos) {
+      if (onServer.has(p.uid)) continue;
+      const data = (await toDataUrl(p.blob)).split(',')[1];
+      await api('putPhoto', { uid: p.uid, book: p.book, type: p.type, at: p.at, data });
+    }
+    const haveP = new Set(photos.map(p => p.uid));
+    for (const p of res.photos) {
+      if (haveP.has(p.uid)) continue;
+      const { data } = await api('getPhoto', { uid: p.uid });
+      const blob = await (await fetch('data:image/jpeg;base64,' + data)).blob();
+      await put('photos', { ...p, blob });
+      changed = true;
+    }
+    syncStatus = `同期しました（${new Date().toLocaleTimeString('ja-JP')}）`;
+  } catch (e) {
+    syncStatus = '同期できません: ' + e.message;
+  } finally {
+    syncing = false;
+    const s = document.getElementById('syncStatus');
+    if (s) s.textContent = syncStatus;
+  }
+  if (changed && screen) screen(); // 一覧を表示中なら描き直す
+}
+
+/* ---------- つなぐ画面 ---------- */
+function pairPage() {
+  const msg = el('p', { id: 'syncStatus', textContent: syncStatus });
+  if (syncConfig()) {
+    show(parentNav(), el('h2', { textContent: 'スマホ・タブレットの同期' }), el('p', { textContent: 'つながっています。' }),
+      el('div', { className: 'row' }, btn('今すぐ同期', syncNow),
+        btn('つなぎを解除', () => { if (confirm('解除しますか？')) { localStorage.removeItem('sync'); pairPage(); } }, 'sub')), msg);
+    return;
+  }
+  const input = el('input', { placeholder: '接続コード(OLS1:…)を貼る', style: 'width:100%;font-size:18px;padding:10px' });
+  const video = cameraBox();
+  const connect = code => {
+    try { pairWith(code); } catch (e) { msg.textContent = e.message; return false; }
+    beep(); scheduleSync(); pairPage(); return true;
+  };
+  show(parentNav(), el('h2', { textContent: 'スマホ・タブレットの同期' }), input,
+    el('div', { className: 'row' }, btn('つなぐ', () => connect(input.value)),
+      btn('QRを読む', () => withCamera(scan(video, async t => t.startsWith('OLS1:') && connect(t)), msg), 'sub'),
+      btn('🔄', () => { localStorage.setItem('facing', facing() === 'user' ? 'environment' : 'user'); pairPage(); }, 'sub')),
+    video, msg);
+}
+
+/* ---------- 貸出票を撮って登録 ---------- */
+async function shrink(file) {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.9).split(',')[1];
+}
+
+// 文字認識の結果から、借りた日・返却期限・番号と書名を取り出す
+function parseReceipt(text) {
+  const t = text.normalize('NFKC');
+  const day = m => m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : '';
+  const items = new Map();
+  for (const line of t.split('\n')) {
+    const m = line.match(/(?<!\d)(\d{9})(?!\d)\s*(.*)$/);
+    if (!m) continue;
+    const title = m[2].replace(/\s+(E|G|\d{3})\s*\/.*$/, '').replace(/\s+E\s*$/, '').replace(/\s+図書?\s*$/, '').trim();
+    items.set(m[1], title);
+  }
+  return { borrowed: day(t.match(/(20\d\d)\/(\d{1,2})\/(\d{1,2})/)),
+    due: day(t.match(/(20\d\d)\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/)), items };
+}
+
+function receiptPage() {
+  const msg = el('p');
+  const borrowed = el('input', { type: 'date', value: today() }), due = el('input', { type: 'date' });
+  const list = el('textarea', { rows: 16, style: 'width:100%;font-size:16px', placeholder: '番号 書名（1冊1行）' });
+  const items = new Map();
+  const file = el('input', { type: 'file', accept: 'image/*', multiple: true });
+  file.onchange = async () => {
+    try {
+      let n = 0;
+      for (const f of file.files) {
+        msg.textContent = `読み取り中… ${++n}／${file.files.length}枚`;
+        const r = parseReceipt((await api('ocr', { image: await shrink(f) })).text);
+        if (r.borrowed) borrowed.value = r.borrowed;
+        if (r.due) due.value = r.due;
+        r.items.forEach((title, id) => items.set(id, title));
+      }
+      list.value = [...items].map(([id, title]) => `${id} ${title}`).join('\n');
+      msg.textContent = `${items.size}冊を読み取りました。貸出票と見比べて、違う所は直してください。`;
+    } catch (e) { msg.textContent = '読み取れません: ' + e.message; }
+    file.value = '';
+  };
+  const save = btn('この内容で登録', async () => {
+    const rows = list.value.split('\n').map(l => l.normalize('NFC').trim()).filter(Boolean)
+      .map(l => l.match(/^(\d{9})\s+(.+)$/));
+    if (!rows.length || rows.some(r => !r) || !borrowed.value || !due.value) {
+      msg.textContent = '借りた日・返却期限と、各行が「9桁の番号 書名」になっているかを確認してください';
+      return;
+    }
+    const n = await importLoan({ b: borrowed.value, d: due.value, books: rows.map(r => [r[1], r[2]]) });
+    beep(); scheduleSync(); msg.textContent = `${n}冊を登録しました`;
+  });
+  show(parentNav(), el('h2', { textContent: '貸出票を撮って登録' }),
+    el('p', { textContent: syncConfig() ? '貸出票を1枚ずつ、まっすぐ大きく撮ってください。' : '先に「同期」でつないでください。' }),
+    file, el('p', null, '借りた日 ', borrowed, '　返却期限 ', due), list, el('div', { className: 'row' }, save), msg);
+}
+
+/* ---------- 起動と定期同期 ---------- */
+function startSync() {
+  if (location.hash.startsWith('#pair=')) {
+    const code = decodeURIComponent(location.hash.slice(6));
+    history.replaceState(null, '', location.pathname);
+    if (confirm('この端末をおうち図書館の同期につなぎますか？')) {
+      try { pairWith(code); } catch (e) { alert(e.message); }
+    }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
+  setInterval(syncNow, 60000);
+  syncNow();
+}

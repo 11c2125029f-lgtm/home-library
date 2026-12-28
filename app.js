@@ -47,8 +47,10 @@ async function importLoan(data) {
     b.author = b.author || author || '';
     if (!b.loans.some(l => l.borrowed === data.b)) b.loans.push({ borrowed: data.b, due: data.d, returned: '' });
     b.loans.sort((x, y) => x.borrowed.localeCompare(y.borrowed));
+    b.updated = Date.now();
     await put('books', b);
   }
+  scheduleSync();
   return data.books.length;
 }
 
@@ -61,14 +63,17 @@ async function decodeQr(text) {
 
 const stateOf = events => {
   const m = {};
-  for (const e of events) {
+  for (const e of [...events].sort((a, b) => a.at.localeCompare(b.at))) {
     const s = m[e.book] || (m[e.book] = { reads: 0, face: '' });
     if (e.type === 'read') s.reads++;
     if (e.type === 'face') s.face = e.value;
   }
   return m;
 };
-const addEvent = (book, type, value) => put('events', { book, type, value: value || '', at: new Date().toISOString() });
+const addEvent = async (book, type, value) => {
+  await put('events', { uid: crypto.randomUUID(), book, type, value: value || '', at: new Date().toISOString() });
+  scheduleSync();
+};
 
 /* ---------- 音 ---------- */
 let audio;
@@ -211,8 +216,10 @@ function zoomable(blob) {
   };
   return thumb;
 }
+let screen = null; // 同期で内容が変わったら描き直す一覧画面
 function show(...nodes) {
   stopCamera();
+  screen = null;
   view.replaceChildren(...nodes.filter(Boolean));
   window.scrollTo(0, 0);
 }
@@ -276,6 +283,7 @@ async function home() {
     ...sections,
     el('div', { className: 'bottom' }, btn('📷 ピッ', pi, 'big'))
   );
+  screen = home;
 }
 
 function cameraBox() {
@@ -306,7 +314,7 @@ function pi() {
 
 // 短い時間の「ピッ」の繰り返しは1回と数える
 async function recordRead(id, gapSec) {
-  const last = (await all('events')).filter(e => e.book === id && e.type === 'read').pop();
+  const last = (await all('events')).filter(e => e.book === id && e.type === 'read').sort((a, b) => a.at.localeCompare(b.at)).pop();
   if (!last || Date.now() - Date.parse(last.at) > gapSec * 1000) await addEvent(id, 'read');
 }
 
@@ -336,7 +344,8 @@ function shoot(id, type, back) {
     shutter.disabled = true;
     const blob = await capture(video, type === 'cover');
     if (!blob) { shutter.disabled = false; return; }
-    await put('photos', { book: id, type, blob, at: new Date().toISOString() });
+    await put('photos', { uid: crypto.randomUUID(), book: id, type, blob, at: new Date().toISOString() });
+    scheduleSync();
     beep(); done();
   }, 'big');
   show(video, msg, el('div', { className: 'row' }, btn('↩️', done, 'big sub'), shutter, flipButton(() => shoot(id, type, back))));
@@ -345,7 +354,7 @@ function shoot(id, type, back) {
 
 /* ---------- 親の画面 ---------- */
 const parentNav = () => el('div', { className: 'row' },
-  btn('🏠 子どもの画面', home, 'sub'), btn('本の一覧', parent), btn('貸出を取り込む', importPage),
+  btn('🏠 子どもの画面', home, 'sub'), btn('本の一覧', parent), btn('貸出票を撮る', receiptPage), btn('同期', pairPage), btn('QRで取り込む', importPage),
   btn('返却チェック', returnCheck), btn('バックアップ', backupPage));
 
 async function parent() {
@@ -370,6 +379,7 @@ async function parent() {
           el('td', null, btn(photos.some(p => p.book === b.id && p.type === 'cover') ? '表紙撮り直し' : '表紙', () => shoot(b.id, 'cover', parent), 'sub'),
             ' ', btn('裏バーコード', () => backCode(b.id), 'sub')));
       })));
+  screen = parent;
 }
 
 // 裏の2段バーコードから ISBN と値段を登録
@@ -380,7 +390,9 @@ function backCode(id) {
     const b = await getBook(id);
     if (got.isbn) b.isbn = got.isbn;
     if (got.price) { b.price = got.price; b.ccode = got.ccode; }
+    b.updated = Date.now();
     await put('books', b);
+    scheduleSync();
   };
   show(video, msg, el('div', { className: 'row' }, btn('↩️ 一覧へ', parent, 'big sub'), flipButton(() => backCode(id))));
   withCamera(scan(video, async text => {
@@ -423,7 +435,8 @@ async function returnCheck() {
   };
   const finish = btn('確認した本を「返却済み」にする', async () => {
     if (!checked.size || !confirm(`${checked.size}冊を返却済みにしますか？`)) return;
-    for (const b of shelf.filter(x => checked.has(x.id))) { lastLoan(b).returned = today(); await put('books', b); }
+    for (const b of shelf.filter(x => checked.has(x.id))) { lastLoan(b).returned = today(); b.updated = Date.now(); await put('books', b); }
+    scheduleSync();
     parent();
   });
   show(parentNav(), video, msg, el('div', { className: 'row' }, finish, flipButton(returnCheck)), list);
@@ -473,4 +486,5 @@ function backupPage() {
 openDb().then(() => {
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   home();
+  startSync();
 }).catch(e => { view.textContent = '起動できません: ' + e.message; });
