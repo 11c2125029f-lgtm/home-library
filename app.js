@@ -333,9 +333,12 @@ async function bookPage(id) {
       btn('📸 すきなページ', () => shoot(id, 'page'), 'big')),
     el('div', { className: 'photos' }, ...photos.filter(p => p.book === id && p.type === 'page').map(p => zoomable(p.blob))),
     // 親向けの本の情報。確かでないものは、その旨を添える
-    b.genre && el('div', { className: 'info' },
-      el('p', null, el('b', { textContent: b.genre }), ...(b.themes || []).map(t => el('span', { className: 'tag', textContent: t }))),
+    (b.genre || b.ccode || b.ndc) && el('div', { className: 'info' },
+      el('p', null, el('b', { textContent: b.genre || '' }), ...(b.themes || []).map(t => el('span', { className: 'tag', textContent: t }))),
       el('p', { textContent: b.summary || '' }),
+      el('p', { className: 'note', textContent: [b.ccode && `バーコードの分類：${cLabel(b.ccode)}`,
+        b.ndc && `図書館の分類：${b.ndc}${b.ndc.startsWith('726') ? '（絵本）' : ''}`,
+        (b.subjects || []).length && `件名：${b.subjects.join('、')}`].filter(Boolean).join('　') }),
       el('p', { className: 'note', textContent: [b.author, b.infoSrc === 'guess' ? '※書名からの推定' : b.infoSrc === 'memory' ? '※AIの知識から（未確認）' : ''].filter(Boolean).join('　') })),
     el('div', { className: 'bottom' }, btn('🏠', home, 'big'))
   );
@@ -388,6 +391,12 @@ async function parent() {
 }
 
 // 裏の2段バーコードから ISBN と値段を登録
+// 裏の2段目の分類記号（Cコード）。日本図書コード管理センターの表に基づく
+const C_TARGET = ['一般', '教養', '実用', '専門', '教科書', '女性', '小中の学参', '高校の学参', '児童', '雑誌扱い'];
+const C_FORM = ['単行本', '文庫', '新書', '全集・双書', 'ムックなど', '事典', '図鑑', '絵本', '電子媒体', 'コミック'];
+const C_CONTENT = {'00': '総記','01': '百科事典','02': '年鑑・雑誌','04': '情報科学','10': '哲学','11': '心理','12': '倫理','14': '宗教','15': '仏教','16': 'キリスト教','20': '歴史','21': '日本の歴史','22': '外国の歴史','23': '伝記','25': '地理','26': '旅','30': '社会科学','31': '政治','32': '法律','33': '経済','34': '経営','36': '社会','37': '教育','39': '民族・風習','40': '自然科学','41': '数学','42': '物理','43': '化学','44': '天文・地学','45': '生き物','47': '医学','50': '工学','51': '土木','52': '建築','53': '機械','54': '電気','55': '電子通信','56': '海事・兵器','57': '採鉱・冶金','58': '各種工業','60': '産業','61': '農林業','62': '水産業','63': '商業','65': '交通・通信','70': '芸術','71': '絵画・彫刻','72': '写真・工芸','73': '音楽・舞踊','74': '演劇・映画','75': '体育・スポーツ','76': '娯楽','77': 'くらし・しつけ','78': '手帳・カレンダー','79': 'コミックス','80': 'ことば','81': '日本語','82': '英語','84': 'ドイツ語','85': 'フランス語','87': '各国語','90': '文学','91': '日本文学','92': '日本の詩歌','93': '日本の物語','95': '日本の随筆など','97': '外国の物語','98': '外国文学その他'};
+const cLabel = c => /^\d{4}$/.test(c || '') ? [C_TARGET[c[0]], C_FORM[c[1]], C_CONTENT[c.slice(2)]].filter(Boolean).join('／') : '';
+
 function backCode(id) {
   const video = cameraBox(), msg = el('p', { textContent: '裏の2段バーコードを写してください' });
   const got = {};
@@ -407,7 +416,7 @@ function backCode(id) {
     else return false;
     beep();
     await save();
-    msg.textContent = `ISBN ${got.isbn || '未'}／値段 ${got.price ? got.price + '円' : '未'}`;
+    msg.textContent = `ISBN ${got.isbn || '未'}／値段 ${got.price ? got.price + '円' : '未'}${got.ccode ? '／' + cLabel(got.ccode) : ''}`;
     return Boolean(got.isbn && got.price);
   }), msg);
 }
