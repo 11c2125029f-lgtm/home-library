@@ -94,22 +94,21 @@ async function syncNow() {
 function pairPage() {
   const msg = el('p', { id: 'syncStatus', textContent: syncStatus });
   if (syncConfig()) {
-    show(parentNav(), el('h2', { textContent: 'スマホ・タブレットの同期' }), el('p', { textContent: 'つながっています。' }),
-      el('div', { className: 'row' }, btn('今すぐ同期', syncNow),
-        btn('つなぎを解除', () => { if (confirm('解除しますか？')) { localStorage.removeItem('sync'); pairPage(); } }, 'sub')), msg);
+    pShow('settings', '同期', el('p', { textContent: 'つながっています。' }), msg, btn('今すぐ同期', syncNow, 'wide'),
+      btn('つなぎを解除', () => { if (confirm('解除しますか？')) { localStorage.removeItem('sync'); pairPage(); } }, 'wide sub'));
     return;
   }
-  const input = el('input', { placeholder: '接続コード(OLS1:…)を貼る', style: 'width:100%;font-size:18px;padding:10px' });
+  const input = el('input', { placeholder: '接続コード(OLS1:…)を貼る' });
   const video = cameraBox();
+  video.hidden = true; // カメラは「QRを読む」を押してから出す
   const connect = code => {
     try { pairWith(code); } catch (e) { msg.textContent = e.message; return false; }
     beep(); scheduleSync(); pairPage(); return true;
   };
-  show(parentNav(), el('h2', { textContent: 'スマホ・タブレットの同期' }), input,
-    el('div', { className: 'row' }, btn('つなぐ', () => connect(input.value)),
-      btn('QRを読む', () => withCamera(scan(video, async t => t.startsWith('OLS1:') && connect(t)), msg), 'sub'),
-      btn('🔄', () => { localStorage.setItem('facing', facing() === 'user' ? 'environment' : 'user'); pairPage(); }, 'sub')),
-    video, msg);
+  pShow('settings', '同期', el('p', { textContent: 'もう一方の端末と同じ接続QRを読んでください。' }),
+    btn('QRを読む', () => { video.hidden = false; withCamera(scan(video, async t => t.startsWith('OLS1:') && connect(t)), msg); }, 'wide'),
+    video, btn('内側／外側カメラ', () => { localStorage.setItem('facing', facing() === 'user' ? 'environment' : 'user'); pairPage(); }, 'chip'),
+    input, btn('コードでつなぐ', () => connect(input.value), 'wide sub'), msg);
 }
 
 /* ---------- 貸出票を撮って登録 ---------- */
@@ -149,7 +148,7 @@ function parseReceipt(text) {
 function receiptPage() {
   const msg = el('p');
   const borrowed = el('input', { type: 'date', value: today() }), due = el('input', { type: 'date' });
-  const list = el('textarea', { rows: 16, style: 'width:100%;font-size:16px', placeholder: '番号 書名（1冊1行）' });
+  const list = el('textarea', { rows: 12, placeholder: '番号 書名（1冊1行）' });
   const items = new Map();
   const file = el('input', { type: 'file', accept: 'image/*', multiple: true });
   file.onchange = async () => {
@@ -181,9 +180,12 @@ function receiptPage() {
     const n = await importLoan({ b: borrowed.value, d: due.value, books: rows.map(r => [r[1], r[2]]) });
     beep(); scheduleSync(); msg.textContent = `${n}冊を登録しました`;
   });
-  show(parentNav(), el('h2', { textContent: '貸出票を撮って登録' }),
-    el('p', { textContent: syncConfig() ? '貸出票を1枚ずつ、まっすぐ大きく撮ってください。' : '先に「同期」でつないでください。' }),
-    file, el('p', null, '借りた日 ', borrowed, '　返却期限 ', due), list, el('div', { className: 'row' }, save), msg);
+  save.className = 'wide';
+  pShow('borrow', '借りた本の登録',
+    syncConfig() ? el('p', { textContent: '貸出票を1枚ずつ、まっすぐ大きく撮ってください。' }) : btn('先に同期でつなぐ', pairPage, 'wide sub'),
+    el('label', { className: 'filebtn' }, '📷 貸出票を撮る・選ぶ', file), msg,
+    el('div', { className: 'dates' }, el('label', null, '借りた日', borrowed), el('label', null, '返却期限', due)),
+    list, save);
 }
 
 /* ---------- 起動と定期同期 ---------- */

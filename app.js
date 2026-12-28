@@ -244,7 +244,9 @@ async function home() {
   const shelf = books.filter(onLoan);
   const gear = btn('⚙️', null, 'sub');
   let hold; // 親の画面は2秒の長押しで開く
-  gear.onpointerdown = () => { hold = setTimeout(parent, 2000); };
+  // 親が使う端末では、1回押すだけで開く
+  if (isParentDevice()) gear.onclick = parent;
+  else gear.onpointerdown = () => { hold = setTimeout(parent, 2000); };
   gear.onpointerup = gear.onpointerleave = gear.onpointercancel = () => clearTimeout(hold);
   gear.oncontextmenu = e => e.preventDefault();
 
@@ -361,35 +363,6 @@ function shoot(id, type, back) {
 }
 
 /* ---------- 親の画面 ---------- */
-const parentNav = () => el('div', { className: 'row' },
-  btn('🏠 子どもの画面', home, 'sub'), btn('本の一覧', parent), btn('貸出票を撮る', receiptPage), btn('同期', pairPage), btn('QRで取り込む', importPage),
-  btn('返却チェック', returnCheck), btn('バックアップ', backupPage));
-
-async function parent() {
-  const [books, events, photos] = await Promise.all([all('books'), all('events'), all('photos')]);
-  const st = stateOf(events);
-  const shelf = books.filter(onLoan);
-  const due = shelf.map(b => lastLoan(b).due).sort()[0];
-  const sum = shelf.reduce((a, b) => a + (b.price || 0), 0);
-  const unknown = shelf.filter(b => !b.price).length;
-  show(parentNav(),
-    el('h2', { textContent: due ? `返却期限 ${due}（あと${Math.round((Date.parse(due) - Date.parse(today())) / 86400000)}日）` : '借りている本はありません' }),
-    el('p', { textContent: `借りている本 ${shelf.length}冊／定価の合計（税抜・分かる本だけ） ${sum.toLocaleString()}円／値段が未登録 ${unknown}冊` }),
-    el('table', null,
-      el('tr', null, ...['書名', '読んだ', '借りた回数', '値段', ''].map(t => el('th', { textContent: t }))),
-      ...books.sort((a, b) => Number(onLoan(b)) - Number(onLoan(a))).map(b => {
-        const s = st[b.id] || { reads: 0, face: '' };
-        return el('tr', null,
-          el('td', { textContent: b.title + (onLoan(b) ? '' : '（返却済み）') }),
-          el('td', { textContent: `${s.reads}回 ${FACES[s.face] || ''}` }),
-          el('td', { textContent: `${b.loans.length}回` }),
-          el('td', { textContent: b.price ? `${b.price}円` : '—' }),
-          el('td', null, btn(photos.some(p => p.book === b.id && p.type === 'cover') ? '表紙撮り直し' : '表紙', () => shoot(b.id, 'cover', parent), 'sub'),
-            ' ', btn('裏バーコード', () => backCode(b.id), 'sub')));
-      })));
-  screen = parent;
-}
-
 // 裏の2段バーコードから ISBN と値段を登録
 // 裏の2段目の分類記号（Cコード）。日本図書コード管理センターの表に基づく
 const C_TARGET = ['一般', '教養', '実用', '専門', '教科書', '女性', '小中の学参', '高校の学参', '児童', '雑誌扱い'];
@@ -408,7 +381,7 @@ function backCode(id) {
     await put('books', b);
     scheduleSync();
   };
-  show(video, msg, el('div', { className: 'row' }, btn('↩️ 一覧へ', parent, 'big sub'), flipButton(() => backCode(id))));
+  show(video, msg, el('div', { className: 'row' }, btn('↩️ もどる', () => detailPage(id), 'big sub'), flipButton(() => backCode(id))));
   withCamera(scan(video, async text => {
     if (!eanOk(text)) return false;
     if (/^97[89]/.test(text)) got.isbn = text;
@@ -422,44 +395,19 @@ function backCode(id) {
 }
 
 function importPage() {
-  const video = cameraBox(), msg = el('p', { textContent: 'スマホに表示したQRコードを写してください' });
+  const video = cameraBox(), msg = el('p', { textContent: 'QRコードを写してください' });
   const done = async data => { const n = await importLoan(data); beep(); msg.textContent = `${n}冊を取り込みました`; };
   const file = el('input', { type: 'file', accept: '.json,application/json' });
   file.onchange = async () => {
     try { await done(JSON.parse(await file.files[0].text())); } catch (e) { msg.textContent = '取り込めません: ' + e.message; }
   };
-  show(parentNav(), video, msg, el('div', { className: 'row' }, flipButton(importPage)),
+  pShow('settings', 'QRで取り込む', video, msg,
+    btn('内側／外側カメラ', () => { localStorage.setItem('facing', facing() === 'user' ? 'environment' : 'user'); importPage(); }, 'chip'),
     el('p', { className: 'note' }, 'ファイルから取り込む: ', file));
   withCamera(scan(video, async text => {
     if (!text.startsWith('OL1:')) return false;
     try { await done(await decodeQr(text)); stopCamera(); return true; }
     catch (e) { msg.textContent = '取り込めません: ' + e.message; return false; }
-  }), msg);
-}
-
-async function returnCheck() {
-  const checked = new Set();
-  const shelf = (await all('books')).filter(onLoan);
-  const video = cameraBox(), msg = el('h2'), list = el('ul');
-  const draw = () => {
-    const rest = shelf.filter(b => !checked.has(b.id));
-    msg.textContent = `確認 ${checked.size}／${shelf.length}冊（あと${rest.length}冊）`;
-    list.replaceChildren(...rest.map(b => el('li', { textContent: `${b.title}（${b.id}） ` },
-      btn('手で確認', () => { checked.add(b.id); draw(); }, 'sub'))));
-  };
-  const finish = btn('確認した本を「返却済み」にする', async () => {
-    if (!checked.size || !confirm(`${checked.size}冊を返却済みにしますか？`)) return;
-    for (const b of shelf.filter(x => checked.has(x.id))) { lastLoan(b).returned = today(); b.updated = Date.now(); await put('books', b); }
-    scheduleSync();
-    parent();
-  });
-  show(parentNav(), video, msg, el('div', { className: 'row' }, finish, flipButton(returnCheck)), list);
-  draw();
-  if (!shelf.length) return;
-  withCamera(scan(video, async text => {
-    const id = libraryId(text);
-    if (id && shelf.some(b => b.id === id) && !checked.has(id)) { checked.add(id); beep(); draw(); }
-    return false;
   }), msg);
 }
 
@@ -487,18 +435,18 @@ function backupPage() {
     try { await restoreData(await file.files[0].text()); msg.textContent = '復元しました'; }
     catch (e) { msg.textContent = '復元できません: ' + e.message; }
   };
-  show(parentNav(), el('h2', { textContent: 'バックアップ' }),
-    el('p', { textContent: '記録と写真はこのタブレットの中だけにあります。月に1回は書き出してください。' }),
+  pShow('settings', 'バックアップ',
+    el('p', { textContent: syncConfig() ? '記録と写真は、この端末とご自身のGoogleドライブにあります。念のため、ときどき書き出してください。' : '記録と写真は、この端末の中だけにあります。月に1回は書き出してください。' }),
     btn('ファイルに書き出す', async () => {
       const a = el('a', { href: URL.createObjectURL(new Blob([await exportData()], { type: 'application/json' })),
         download: `ouchi-library-${today()}.json` });
       a.click(); msg.textContent = '書き出しました（ダウンロード内）';
-    }),
+    }, 'wide'),
     el('p', { className: 'note' }, 'ファイルから復元: ', file), msg);
 }
 
 openDb().then(() => {
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
-  home();
+  if (isParentDevice()) parent(); else home();
   startSync();
 }).catch(e => { view.textContent = '起動できません: ' + e.message; });
