@@ -36,7 +36,7 @@ function bookRow(b, photos, s) {
 
 let shelfFilter = 'all', shelfQuery = '';
 async function parent() {
-  const [books, events, photos] = await Promise.all([all('books'), all('events'), all('photos')]);
+  const [books, events, photos] = await Promise.all([all('books'), liveEvents(), all('photos')]);
   const st = stateOf(events), of = b => st[b.id] || { reads: 0, face: '' };
   const shelf = books.filter(onLoan), returned = books.filter(b => !onLoan(b));
   const due = shelf.map(b => lastLoan(b).due).sort()[0];
@@ -54,7 +54,7 @@ async function parent() {
   const list = el('div');
   const chips = el('div', { className: 'chips' });
   const FILTERS = [['all', 'すべて', () => true], ['often', 'よく読む順', b => of(b).reads > 0],
-    ['unread', 'まだ読んでない', unread], ['lack', '情報が足りない', lacking]];
+    ['unread', 'まだ読んでない', unread], ['voice', '声あり', b => photos.some(p => p.book === b.id && p.type === 'voice')], ['lack', '情報が足りない', lacking]];
   const draw = () => {
     const [, , test] = FILTERS.find(f => f[0] === shelfFilter);
     const q = shelfQuery.trim().toLowerCase();
@@ -75,10 +75,17 @@ async function parent() {
 }
 
 async function detailPage(id) {
-  const [b, events, photos] = await Promise.all([getBook(id), all('events'), all('photos')]);
+  const opened = Boolean(document.querySelector('.p details[open]'));
+  const [b, events, photos] = await Promise.all([getBook(id), liveEvents(), all('photos')]);
   const s = stateOf(events)[id] || { reads: 0, face: '' };
   const fact = (k, v) => v ? el('tr', null, el('th', { textContent: k }), el('td', { textContent: v })) : null;
+  const reads = events.filter(e => e.book === id && e.type === 'read').sort((a, b) => b.at.localeCompare(a.at));
+  const when = at => { const d = new Date(at); return `${jpDate(localDay(at))} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  const history = reads.length ? el('details', { open: opened }, el('summary', { textContent: `読んだ記録 ${reads.length}回（まちがいは取り消せます）` }),
+    ...reads.map(e => el('div', { className: 'row-item' }, el('span', { className: 'main', textContent: when(e.at) }),
+      btn('取り消す', async () => { if (!confirm(`${when(e.at)} の記録を取り消しますか？`)) return; await undoRead(e); detailPage(id); }, 'chip')))) : null;
   const pages = photos.filter(p => p.book === id && p.type === 'page');
+  const voices = photos.filter(p => p.book === id && p.type === 'voice');
   pShow('shelf', '本の情報',
     btn('← 本棚にもどる', parent, 'chip'),
     el('div', { className: 'title' }, thumb(b, photos), el('div', null, el('h2', { textContent: b.title }), el('p', { textContent: b.author || '作者は未登録' }))),
@@ -94,6 +101,8 @@ async function detailPage(id) {
       fact('件名', (b.subjects || []).join('、')),
       fact('ISBN', b.isbn || '未登録'),
       fact('図書館の番号', b.id)),
+    history,
+    voices.length ? el('section', { className: 'card' }, ...voices.map(playable)) : null,
     pages.length ? el('div', { className: 'photos' }, ...pages.map(p => zoomable(p.blob))) : null,
     btn('裏のバーコードを読む（値段・ISBN）', () => backCode(id), 'wide' + (b.price && b.isbn ? ' sub' : '')),
     btn(photos.some(p => p.book === id && p.type === 'cover') ? '表紙を撮り直す' : '表紙を撮る', () => shoot(id, 'cover', () => detailPage(id)), 'wide sub'));

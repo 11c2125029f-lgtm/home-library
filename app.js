@@ -217,7 +217,41 @@ function zoomable(blob) {
   return thumb;
 }
 let screen = null; // 同期で内容が変わったら描き直す一覧画面
+// 娘さんの声の録音
+let recorder = null;
+function stopRecording() { if (recorder && recorder.state === 'recording') recorder.stop(); }
+async function toggleRecording(id, button) {
+  if (recorder) return stopRecording();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mime = ['audio/mp4', 'audio/webm'].find(t => MediaRecorder.isTypeSupported(t));
+    const rec = recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
+    const parts = [];
+    let limit;
+    rec.ondataavailable = e => parts.push(e.data);
+    rec.onstop = async () => {
+      clearTimeout(limit);
+      stream.getTracks().forEach(t => t.stop());
+      recorder = null;
+      const blob = new Blob(parts, { type: rec.mimeType });
+      if (blob.size) {
+        await put('photos', { book: id, type: 'voice', at: new Date().toISOString(), blob });
+        scheduleSync(); beep();
+      }
+      // その本を開いたままなら、聞くボタンを出し直す
+      if (button.isConnected) bookPage(id, true);
+    };
+    rec.start();
+    limit = setTimeout(stopRecording, 5 * 60 * 1000); // 止め忘れは5分で終える
+    button.textContent = '⏹ おしまい';
+    button.classList.add('rec');
+  } catch (e) { recorder = null; button.textContent = 'マイクを使えません'; }
+}
+const playable = p => el('div', { className: 'voice' },
+  el('small', { textContent: `🎤 ${jpDate(localDay(p.at))}` }), el('audio', { controls: true, src: URL.createObjectURL(p.blob) }));
+
 function show(...nodes) {
+  stopRecording();
   stopCamera();
   screen = null;
   view.replaceChildren(...nodes.filter(Boolean));
@@ -239,7 +273,7 @@ const localDay = iso => new Date(iso).toLocaleDateString('sv-SE');
 const jpDate = d => `${Number(d.slice(0, 4))}年${Number(d.slice(5, 7))}月${Number(d.slice(8))}日`;
 
 async function home() {
-  const [books, events, photos] = await Promise.all([all('books'), all('events'), all('photos')]);
+  const [books, events, photos] = await Promise.all([all('books'), liveEvents(), all('photos')]);
   const st = stateOf(events);
   const shelf = books.filter(onLoan);
   const gear = btn('⚙️', null, 'sub');
@@ -314,14 +348,27 @@ function pi() {
   }), msg);
 }
 
+// 取り消しは「この記録は無し」という記録を足す。消してしまうと、同期でもう一方の端末から戻るため
+async function liveEvents() {
+  const events = await all('events');
+  const undone = new Set(events.filter(e => e.type === 'undo').map(e => e.ref));
+  return events.filter(e => e.type !== 'undo' && !undone.has(e.uid));
+}
+async function undoRead(event) {
+  // 古い記録には番号(uid)が無いので、先に振る
+  if (!event.uid) { event.uid = crypto.randomUUID(); await put('events', event); }
+  await put('events', { book: event.book, type: 'undo', ref: event.uid, at: new Date().toISOString(), uid: crypto.randomUUID() });
+  scheduleSync();
+}
+
 // 短い時間の「ピッ」の繰り返しは1回と数える
 async function recordRead(id, gapSec) {
-  const last = (await all('events')).filter(e => e.book === id && e.type === 'read').sort((a, b) => a.at.localeCompare(b.at)).pop();
+  const last = (await liveEvents()).filter(e => e.book === id && e.type === 'read').sort((a, b) => a.at.localeCompare(b.at)).pop();
   if (!last || Date.now() - Date.parse(last.at) > gapSec * 1000) await addEvent(id, 'read');
 }
 
-async function bookPage(id) {
-  const [b, events, photos] = await Promise.all([getBook(id), all('events'), all('photos')]);
+async function bookPage(id, quiet) {
+  const [b, events, photos] = await Promise.all([getBook(id), liveEvents(), all('photos')]);
   const s = stateOf(events)[id] || { reads: 0, face: '' };
   const hero = tile(b, photos, '', () => say(b.title));
   hero.classList.add('hero');
@@ -332,7 +379,9 @@ async function bookPage(id) {
       btn(f, async () => { await addEvent(id, 'face', k); beep(); bookPage(id); }, 'big sub' + (s.face === k ? ' on' : '')))),
     el('div', { className: 'row' },
       onLoan(b) && btn(s.reads ? '🔁 もういっかい' : '📖 よんだ', async () => { await recordRead(id, 5); beep(); bookPage(id); }, 'big'),
-      btn('📸 すきなページ', () => shoot(id, 'page'), 'big')),
+      btn('📸 すきなページ', () => shoot(id, 'page'), 'big'),
+      el('button', { className: 'big', textContent: '🎤 よんでね', onclick: e => toggleRecording(id, e.currentTarget) })),
+    el('div', { className: 'voices' }, ...photos.filter(p => p.book === id && p.type === 'voice').map(playable)),
     el('div', { className: 'photos' }, ...photos.filter(p => p.book === id && p.type === 'page').map(p => zoomable(p.blob))),
     // 親向けの本の情報。確かでないものは、その旨を添える
     (b.genre || b.ccode || b.ndc) && el('div', { className: 'info' },
@@ -344,7 +393,8 @@ async function bookPage(id) {
       el('p', { className: 'note', textContent: [b.author, b.infoSrc === 'guess' ? '※書名からの推定' : b.infoSrc === 'memory' ? '※AIの知識から（未確認）' : ''].filter(Boolean).join('　') })),
     el('div', { className: 'bottom' }, btn('🏠', home, 'big'))
   );
-  say(b.title);
+  // 録音した直後は、書名を読み上げない
+  if (!quiet) say(b.title);
 }
 
 function shoot(id, type, back) {

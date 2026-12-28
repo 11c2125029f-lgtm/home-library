@@ -75,7 +75,9 @@ async function syncNow() {
     for (const p of res.photos) {
       if (haveP.has(p.uid)) continue;
       const { data } = await api('getPhoto', { uid: p.uid });
-      const blob = await (await fetch('data:image/jpeg;base64,' + data)).blob();
+      // 声は先頭の中身で形式を見分ける（webm か mp4）
+      const mime = p.type !== 'voice' ? 'image/jpeg' : data.startsWith('GkXf') ? 'audio/webm' : 'audio/mp4';
+      const blob = await (await fetch(`data:${mime};base64,${data}`)).blob();
       await put('photos', { ...p, blob });
       changed = true;
     }
