@@ -107,8 +107,49 @@ async function detailPage(id) {
     history,
     voices.length ? el('section', { className: 'card' }, ...voices.map(playable)) : null,
     pages.length ? el('div', { className: 'photos' }, ...pages.map(p => zoomable(p.blob))) : null,
+    btn('本の情報を直す', () => editPage(id), 'wide sub'),
     btn('裏のバーコードを読む（値段・ISBN）', () => backCode(id), 'wide' + (b.price && b.isbn ? ' sub' : '')),
     btn(photos.some(p => p.book === id && p.type === 'cover') ? '表紙を撮り直す' : '表紙を撮る', () => shoot(id, 'cover', () => detailPage(id)), 'wide sub'));
+}
+
+// 本の情報を手で直す。空欄にした項目は、元の値のまま
+async function editPage(id) {
+  const b = await getBook(id);
+  const field = (label, value, props) => { const input = el(props && props.rows ? 'textarea' : 'input', { ...props }); input.value = value || ''; return [el('label', null, label, input), input]; };
+  const [tl, title] = field('書名', b.title), [al, author] = field('作者', b.author), [il, isbn] = field('ISBN（13桁）', b.isbn, { inputMode: 'numeric' });
+  const [pl, price] = field('値段（税抜・円）', b.price || '', { inputMode: 'numeric' }), [gl, genre] = field('ジャンル', b.genre);
+  const [hl, themes] = field('テーマ（「、」で区切る）', (b.themes || []).join('、')), [sl, summary] = field('概要', b.summary, { rows: 4 });
+  const msg = el('p');
+  let found = null;
+  const search = btn('ISBNから調べて入れる', async () => {
+    const code = isbn.value.replace(/[^0-9]/g, '');
+    if (code.length !== 13) { msg.textContent = 'ISBN（13桁）を入れてください'; return; }
+    msg.textContent = '調べています…';
+    try {
+      const res = await api('lookup', { isbn: code });
+      found = (res.items || []).find(i => i.isbn === code);
+      if (!found) { msg.textContent = res.busy ? '混んでいます。時間をおいてください' : '見つかりません'; return; }
+      title.value = found.title; author.value = authorName(found.authors) || author.value; price.value = found.price || price.value;
+      msg.textContent = '入れました。確認して「保存」を押してください';
+    } catch (e) { msg.textContent = '調べられません: ' + e.message; }
+  }, 'wide sub');
+  const save = btn('保存', async () => {
+    const now = await getBook(id), code = isbn.value.replace(/[^0-9]/g, '');
+    if (title.value.trim()) now.title = title.value.trim();
+    if (author.value.trim()) now.author = author.value.trim();
+    // ISBNを変えたときは、前の本の分類と件名を残さない
+    if (code && code !== now.isbn) { now.isbn = code; now.ndc = (found && found.ndc) || now.ndc; now.subjects = (found && found.subjects) || now.subjects; }
+    if (Number(price.value) > 0) now.price = Number(price.value);
+    if (genre.value.trim()) now.genre = genre.value.trim();
+    if (themes.value.trim()) now.themes = themes.value.split(/[、,\s]+/).filter(Boolean);
+    if (summary.value.trim()) now.summary = summary.value.trim();
+    now.infoSrc = 'parent'; now.edition = 'checked'; now.updated = Date.now();
+    await put('books', now);
+    scheduleSync();
+    detailPage(id);
+  }, 'wide');
+  pShow('shelf', '本の情報を直す', btn('← もどる', () => detailPage(id), 'chip'),
+    el('div', { className: 'edit' }, tl, al, il, search, msg, pl, gl, hl, sl), save);
 }
 
 async function returnCheck() {
@@ -152,6 +193,8 @@ function settingsPage() {
     el('label', { className: 'row-item' }, el('span', { className: 'main' }, el('b', { textContent: 'この端末は親が使う' }),
       el('small', { textContent: '開くと本棚が出ます。娘さんの端末ではオフに' })), role),
     item('スマホ・タブレットの同期', syncConfig() ? syncStatus || 'つながっています' : 'まだつないでいません', pairPage),
+    item('本の情報を自動で調べる', '値段・作者・分類が空いている本を調べます', () => lookupAll(true)),
+    el('p', { id: 'lookupStatus', textContent: lookupStatus }),
     item('QRコードで取り込む', '貸出の一覧をQRから登録', importPage),
     item('バックアップ', 'ファイルに書き出す・戻す', backupPage));
 }

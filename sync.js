@@ -131,7 +131,7 @@ function parseReceipt(text) {
   const clean = s => s.replace(/(^|\s)(E|G|GE|\d{3})\s*\/.*$/, '').replace(/\s+(E|G|図書?)\s*$/g, '').trim();
   const noise = /^(\[|E\b|G\b|\d{3}\/|TEL|小山|ご利用|カード|貸出|計|までに|\d{4}[\/年])|図書館/;
   const lines = t.split('\n').map(l => l.trim());
-  const items = new Map();
+  const items = new Map(), hints = new Map();
   lines.forEach((line, i) => {
     // 1行に複数冊が並ぶことがあるので、番号の位置で区切る
     const parts = line.split(/(?<!\d)(\d{9})(?!\d)/);
@@ -140,18 +140,21 @@ function parseReceipt(text) {
       const next = lines[i + 1] || '';
       if (!title && k + 2 >= parts.length && next && !noise.test(next) && !/\d{8,}/.test(next)) title = clean(next);
       items.set(parts[k], title);
+      // 「E/アソウ」の作者カナは、本を探す手がかりになる
+      const hint = (parts[k + 1] || '').match(/(?:^|\s)E\s*\/\s*([ァ-ヶー]{2,})/);
+      if (hint) hints.set(parts[k], hint[1]);
     }
   });
   const total = [...t.matchAll(/計\s*(\d+)\s*件/g)].reduce((a, m) => a + Number(m[1]), 0);
   return { borrowed: day(t.match(/(20\d\d)\/(\d{1,2})\/(\d{1,2})/)),
-    due: day(t.match(/(20\d\d)\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/)), items, total };
+    due: day(t.match(/(20\d\d)\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/)), items, hints, total };
 }
 
 function receiptPage() {
   const msg = el('p');
   const borrowed = el('input', { type: 'date', value: today() }), due = el('input', { type: 'date' });
   const list = el('textarea', { rows: 12, placeholder: '番号 書名（1冊1行）' });
-  const items = new Map();
+  const items = new Map(), hints = new Map();
   const file = el('input', { type: 'file', accept: 'image/*', multiple: true });
   file.onchange = async () => {
     try {
@@ -162,6 +165,7 @@ function receiptPage() {
         if (r.borrowed) borrowed.value = r.borrowed;
         if (r.due) due.value = r.due;
         total += r.total;
+        for (const [id, hint] of r.hints) hints.set(id, hint);
         // 前に借りた本は、登録済みの正しい書名を使う
         for (const [id, title] of r.items) items.set(id, ((await getBook(id)) || {}).title || title);
       }
@@ -180,14 +184,16 @@ function receiptPage() {
       return;
     }
     const n = await importLoan({ b: borrowed.value, d: due.value, books: rows.map(r => [r[1], r[2]]) });
+    for (const [id, hint] of hints) { const b = await getBook(id); if (b) { b.hint = hint; await put('books', b); } }
     beep(); scheduleSync(); msg.textContent = `${n}冊を登録しました`;
+    lookupAll(); // 値段や作者を続けて調べる
   });
   save.className = 'wide';
   pShow('borrow', '借りた本の登録',
     syncConfig() ? el('p', { textContent: '貸出票を1枚ずつ、まっすぐ大きく撮ってください。' }) : btn('先に同期でつなぐ', pairPage, 'wide sub'),
     el('label', { className: 'filebtn' }, '📷 貸出票を撮る・選ぶ', file), msg,
     el('div', { className: 'dates' }, el('label', null, '借りた日', borrowed), el('label', null, '返却期限', due)),
-    list, save);
+    list, save, el('p', { id: 'lookupStatus', textContent: lookupStatus }));
 }
 
 /* ---------- 起動と定期同期 ---------- */
