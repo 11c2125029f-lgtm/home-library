@@ -186,14 +186,13 @@ function receiptPage() {
     const n = await importLoan({ b: borrowed.value, d: due.value, books: rows.map(r => [r[1], r[2]]) });
     for (const [id, hint] of hints) { const b = await getBook(id); if (b) { b.hint = hint; await put('books', b); } }
     beep(); scheduleSync(); msg.textContent = `${n}冊を登録しました`;
-    lookupAll(); // 値段や作者を続けて調べる
   });
   save.className = 'wide';
   pShow('borrow', '借りた本の登録',
     syncConfig() ? el('p', { textContent: '貸出票を1枚ずつ、まっすぐ大きく撮ってください。' }) : btn('先に同期でつなぐ', pairPage, 'wide sub'),
     el('label', { className: 'filebtn' }, '📷 貸出票を撮る・選ぶ', file), msg,
     el('div', { className: 'dates' }, el('label', null, '借りた日', borrowed), el('label', null, '返却期限', due)),
-    list, save, el('p', { id: 'lookupStatus', textContent: lookupStatus }));
+    list, save);
 }
 
 /* ---------- 起動と定期同期 ---------- */

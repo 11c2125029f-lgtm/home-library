@@ -1,4 +1,4 @@
-// 本の情報を国立国会図書館で調べて入れる。迷う場合は入れない
+// 本の版を選ぶ決まり。国立国会図書館は中継(Google)からの接続を断るので、検索はMacで行う。迷う場合は入れない
 const normTitle = s => String(s || '').normalize('NFKC').toLowerCase().replace(/[\s・…!?。、.,:\-~〜ー「」『』]/g, '');
 const mainTitle = s => String(s || '').split(' : ')[0];
 const otherEdition = /記念|英語版|点字|点訳|大型|ビッグ|ボードブック|ボックス|BOX|ポケット|シール|ミニ/i;
@@ -40,36 +40,3 @@ function fillBook(b, found) {
 }
 
 const needsInfo = b => !b.isbn || !b.price || !b.author;
-let lookingUp = false, lookupStatus = '';
-async function lookupAll(force) {
-  if (lookingUp || !syncConfig()) return;
-  lookingUp = true;
-  const day = 24 * 60 * 60 * 1000;
-  const report = text => { lookupStatus = text; const s = document.getElementById('lookupStatus'); if (s) s.textContent = text; };
-  try {
-    const books = (await all('books')).filter(b => onLoan(b) && needsInfo(b) && (force || !b.looked || Date.now() - b.looked > day));
-    let n = 0, filled = 0;
-    for (const target of books) {
-      report(`本の情報を調べています… ${++n}／${books.length}`);
-      const wait = () => new Promise(ok => setTimeout(ok, window.LOOKUP_WAIT ?? 8000));
-      // 貸出票の作者カナで絞り、見つからなければ書名だけで引き直す
-      let res = await api('lookup', target.isbn ? { isbn: target.isbn } : { title: queryTitle(target.title), creator: target.hint || '' });
-      if (!res.busy && !target.isbn && target.hint && !pickEdition(target.title, res.items)) {
-        await wait();
-        res = await api('lookup', { title: queryTitle(target.title) });
-      }
-      if (res.busy) { report('図書館の検索が混んでいます。時間をおいて、もう一度試してください'); return; }
-      // 問い合わせの間に他の変更が入るので、読み直してから書く
-      const b = await getBook(target.id);
-      const found = b.isbn ? res.items.find(i => i.isbn === b.isbn.replace(/-/g, '')) : pickEdition(b.title, res.items);
-      if (found) { fillBook(b, b.isbn ? { ...found, edition: '' } : found); filled++; }
-      b.looked = b.updated = Date.now();
-      await put('books', b);
-      scheduleSync();
-      if (n < books.length) await wait();
-    }
-    report(books.length ? `${books.length}冊を調べて、${filled}冊の情報を入れました` : '調べる本はありません');
-    if (filled && screen) screen();
-  } catch (e) { report('調べられません: ' + e.message); }
-  finally { lookingUp = false; }
-}
