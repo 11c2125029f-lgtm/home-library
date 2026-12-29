@@ -336,9 +336,48 @@ async function home() {
     el('header', null, el('div', { className: 'count', textContent: `📚 ${readNow}／${shelf.length}　🪙 ${yenNow.toLocaleString()}円` }), gear),
     books.length ? null : el('p', { textContent: '⚙️を2秒長押しして、借りた本を取り込んでください。' }),
     ...sections,
-    el('div', { className: 'bottom' }, btn('📷 ピッ', pi, 'big'))
+    el('div', { className: 'bottom' }, btn('📷 ピッ', pi, 'big'), btn('📅', () => calendarPage(), 'big sub'))
   );
   screen = home;
+}
+
+/* ---------- 読書カレンダー ---------- */
+// 日ごとに読んだ本の冊数を出す（同じ日に同じ本を何回読んでも1冊）。日を押すと、その日の本が並ぶ
+async function calendarPage(month, day, asParent) {
+  const [books, events, photos] = await Promise.all([all('books'), liveEvents(), all('photos')]);
+  const byDay = new Map();
+  for (const e of events) {
+    if (e.type !== 'read') continue;
+    const d = localDay(e.at);
+    if (!byDay.has(d)) byDay.set(d, new Map());
+    byDay.get(d).set(e.book, (byDay.get(d).get(e.book) || 0) + 1);
+  }
+  month = month || today().slice(0, 7);
+  day = day || (month === today().slice(0, 7) ? today() : '');
+  const [y, m] = month.split('-').map(Number);
+  const move = n => calendarPage(new Date(y, m - 1 + n, 1).toLocaleDateString('sv-SE').slice(0, 7), '', asParent);
+  const cells = [...'日月火水木金土'].map(w => el('b', { textContent: w }));
+  for (let i = new Date(y, m - 1, 1).getDay(); i > 0; i--) cells.push(el('span'));
+  for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) {
+    const key = `${month}-${String(d).padStart(2, '0')}`, n = byDay.has(key) ? byDay.get(key).size : 0;
+    cells.push(el('button', { className: ['day', n && 'has', key === day && 'sel', key === today() && 'now'].filter(Boolean).join(' '),
+      onclick: () => calendarPage(month, key, asParent) },
+      el('small', { textContent: d }), el('strong', { textContent: n ? `⭐${n}` : '' })));
+  }
+  const days = [...byDay.keys()].filter(k => k.startsWith(month));
+  const books1 = new Set(days.flatMap(k => [...byDay.get(k).keys()]));
+  const picked = [...(byDay.get(day) || new Map())].map(([id, times]) => ({ b: books.find(x => x.id === id), times })).filter(x => x.b);
+  const body = [
+    el('div', { className: 'calhead' }, btn('◀', () => move(-1), 'sub'), el('b', { textContent: `${y}年${m}月` }), btn('▶', () => move(1), 'sub')),
+    el('p', { className: 'calsum', textContent: `この月は ${books1.size}冊・読んだ日 ${days.length}日` }),
+    el('div', { className: 'cal' }, ...cells),
+    day ? el('h2', { className: 'calsum', textContent: `${m === Number(day.slice(5, 7)) ? Number(day.slice(8)) + '日' : ''}　${picked.length ? picked.length + '冊' : 'まだ ないよ'}` }) : null,
+    el('div', { className: 'shelf' }, ...picked.map(({ b, times }) =>
+      tile(b, photos, times > 1 ? `×${times}` : '', () => asParent ? detailPage(b.id) : bookPage(b.id))))
+  ];
+  if (asParent) pShow('shelf', '読書カレンダー', ...body);
+  else show(...body, el('div', { className: 'bottom' }, btn('🏠', home, 'big')));
+  screen = () => calendarPage(month, day, asParent);
 }
 
 function cameraBox() {

@@ -53,6 +53,7 @@ async function parent() {
     el('div', { className: 'stats' }, stat(`${shelf.length}冊`, '借りている'), stat(`${shelf.length - shelf.filter(unread).length}冊`, '読んだ'),
       stat(`${shelf.reduce((a, b) => a + (b.price || 0), 0).toLocaleString()}円`, noPrice ? `定価計（${noPrice}冊除く）` : '定価計（税抜）')));
 
+  const calendar = btn('📅 読書カレンダー', () => calendarPage('', '', true), 'wide sub');
   const list = el('div');
   const chips = el('div', { className: 'chips' });
   const FILTERS = [['all', 'すべて', () => true], ['often', 'よく読む順', b => of(b).reads > 0],
@@ -72,7 +73,7 @@ async function parent() {
   const search = el('input', { type: 'search', placeholder: '書名・作者・テーマで探す', value: shelfQuery });
   search.oninput = () => { shelfQuery = search.value; draw(); };
   draw();
-  pShow('shelf', '本棚', card, search, chips, list);
+  pShow('shelf', '本棚', card, calendar, search, chips, list);
   screen = () => { if (document.activeElement !== search) parent(); };
 }
 
