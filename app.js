@@ -336,7 +336,7 @@ async function home() {
     el('header', null, el('div', { className: 'count', textContent: `📚 ${readNow}／${shelf.length}　🪙 ${yenNow.toLocaleString()}円` }), gear),
     books.length ? null : el('p', { textContent: '⚙️を2秒長押しして、借りた本を取り込んでください。' }),
     ...sections,
-    el('div', { className: 'bottom' }, btn('📷 ピッ', pi, 'big'), btn('📅', () => calendarPage(), 'big sub'))
+    el('div', { className: 'bottom' }, btn('📷 ピッ', pi, 'big'), btn('📅', () => calendarPage(), 'big pink'))
   );
   screen = home;
 }
@@ -368,7 +368,7 @@ async function calendarPage(month, day, asParent) {
   const books1 = new Set(days.flatMap(k => [...byDay.get(k).keys()]));
   const picked = [...(byDay.get(day) || new Map())].map(([id, times]) => ({ b: books.find(x => x.id === id), times })).filter(x => x.b);
   const body = [
-    el('div', { className: 'calhead' }, btn('◀', () => move(-1), 'sub'), el('b', { textContent: `${y}年${m}月` }), btn('▶', () => move(1), 'sub')),
+    el('div', { className: 'calhead' }, btn('◀', () => move(-1), 'pink'), el('b', { textContent: `${y}年${m}月` }), btn('▶', () => move(1), 'pink')),
     el('p', { className: 'calsum', textContent: `この月は ${books1.size}冊・読んだ日 ${days.length}日` }),
     el('div', { className: 'cal' }, ...cells),
     day ? el('h2', { className: 'calsum', textContent: `${m === Number(day.slice(5, 7)) ? Number(day.slice(8)) + '日' : ''}　${picked.length ? picked.length + '冊' : 'まだ ないよ'}` }) : null,
