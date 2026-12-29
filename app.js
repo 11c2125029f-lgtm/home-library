@@ -228,7 +228,8 @@ async function toggleRecording(id, button) {
   if (recorder) return stopRecording();
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mime = ['audio/mp4', 'audio/webm'].find(t => MediaRecorder.isTypeSupported(t));
+    // iPhoneでも確実に聞ける形式（AAC）を先に選ぶ
+    const mime = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm'].find(t => MediaRecorder.isTypeSupported(t));
     const rec = recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : {});
     const parts = [];
     let limit;
