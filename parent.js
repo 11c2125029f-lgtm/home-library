@@ -160,30 +160,50 @@ async function returnCheck() {
   const shelf = books.filter(onLoan).sort((a, b) => a.title.localeCompare(b.title, 'ja'));
   if (!shelf.length) return pShow('return', '返却チェック', el('p', { className: 'empty', textContent: '返す本はありません' }));
   const video = cameraBox(), msg = el('p', { className: 'count' }), bar = el('progress', { max: shelf.length }), list = el('div'), note = el('p');
+  video.hidden = true;
   const finish = btn('', async () => {
-    if (!confirm(`${checked.size}冊を返却済みにしますか？`)) return;
+    const rest = shelf.length - checked.size;
+    if (!confirm(`${checked.size}冊を返却済みにしますか？${rest ? `（チェックしていない${rest}冊は借りたままです）` : ''}`)) return;
     for (const b of shelf.filter(x => checked.has(x.id))) { lastLoan(b).returned = today(); b.updated = Date.now(); await put('books', b); }
     scheduleSync();
     parent();
   }, 'wide float');
+  const allBtn = btn('', () => {
+    const full = checked.size === shelf.length;
+    for (const b of shelf) full ? checked.delete(b.id) : checked.add(b.id);
+    draw();
+  }, 'wide sub');
   const draw = () => {
-    const rest = shelf.filter(b => !checked.has(b.id));
-    msg.textContent = `確認 ${checked.size}／${shelf.length}冊（あと${rest.length}冊）`;
+    const rest = shelf.length - checked.size;
+    msg.textContent = `チェック ${checked.size}／${shelf.length}冊（あと${rest}冊）`;
     bar.value = checked.size;
+    allBtn.textContent = rest ? '全部そろった（一括チェック）' : '全部のチェックを外す';
     finish.textContent = `${checked.size}冊を返却済みにする`;
     finish.hidden = !checked.size;
-    list.replaceChildren(...rest.map(b => el('div', { className: 'row-item' }, thumb(b, photos),
-      el('span', { className: 'main' }, el('b', { textContent: b.title }), el('small', { textContent: b.id })),
-      btn('あった', () => { checked.add(b.id); draw(); }, 'chip'))));
+    list.replaceChildren(...shelf.map(b => {
+      const box = el('input', { type: 'checkbox', checked: checked.has(b.id) });
+      box.onchange = () => { box.checked ? checked.add(b.id) : checked.delete(b.id); draw(); };
+      return el('label', { className: 'row-item' }, box, thumb(b, photos),
+        el('span', { className: 'main' }, el('b', { textContent: b.title }), el('small', { textContent: b.id })));
+    }));
   };
-  const flip = btn('内側／外側カメラ', () => { localStorage.setItem('facing', facing() === 'user' ? 'environment' : 'user'); returnCheck(); }, 'chip');
-  pShow('return', '返却チェック', msg, bar, video, flip, note, list, finish);
-  draw();
-  withCamera(scan(video, async text => {
+  // シールの読み取りは、使いたいときだけカメラを開く
+  const start = () => withCamera(scan(video, async text => {
     const id = libraryId(text);
     if (id && shelf.some(b => b.id === id) && !checked.has(id)) { checked.add(id); beep(); draw(); }
     return false;
   }), note);
+  const flip = btn('内側／外側カメラ', () => { localStorage.setItem('facing', facing() === 'user' ? 'environment' : 'user'); start(); }, 'chip');
+  flip.hidden = true;
+  const toggle = btn('📷 シールを写して確認する', () => {
+    video.hidden = !video.hidden;
+    flip.hidden = video.hidden;
+    toggle.textContent = video.hidden ? '📷 シールを写して確認する' : 'カメラを閉じる';
+    note.textContent = '';
+    video.hidden ? stopCamera() : start();
+  }, 'chip');
+  pShow('return', '返却チェック', msg, bar, allBtn, toggle, video, flip, note, list, finish);
+  draw();
 }
 
 function settingsPage() {
