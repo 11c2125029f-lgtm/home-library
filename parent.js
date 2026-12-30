@@ -28,18 +28,68 @@ function thumb(b, photos) {
   return t;
 }
 
+/* ---------- 今回のお気に入り（親がつける。好みの分析に使う） ---------- */
+const FAV_SIGNS = ['自分から持ってきた', '「もう1回」と言った', 'ことばやせりふを覚えて言った', 'まねした・遊びに出た', '指さし・質問・おしゃべりが多かった', '寝る前などに決まって選んだ'];
+const FAV_POINTS = ['絵・色', 'ことばの繰り返し・音', 'お話の展開', '笑えるところ', '動物・生き物', '乗り物', '食べ物', '身近な生活', '探す・当てる・しかけ', '歌・体を動かす'];
+const FAV_BAD = ['途中で離れた', 'こわがった・嫌がった', 'まだ難しそうだった', 'すすめても選ばなかった'];
+const favMark = f => f.v === 'love' ? '♡' : f.v === 'no' ? '💧' : '';
+
+// 本と貸出ごとに、いちばん新しい記録を使う
+function favOf(events, b, loan) {
+  const e = events.filter(x => x.type === 'fav' && x.book === b.id && x.loan === loan.borrowed).sort((a, c) => a.at.localeCompare(c.at)).pop();
+  return e ? JSON.parse(e.value) : { v: '', signs: [], points: [], memo: '' };
+}
+
+function favCard(b, loan, photos, events) {
+  const f = favOf(events, b, loan), box = el('section', { className: 'card' });
+  const reads = readsIn(events, b, loan);
+  const store = async () => {
+    await put('events', { uid: crypto.randomUUID(), book: b.id, type: 'fav', loan: loan.borrowed, value: JSON.stringify(f), at: new Date().toISOString() });
+    scheduleSync();
+  };
+  const group = (label, key, words) => [el('small', { textContent: label }), el('div', { className: 'chips wrap' }, ...words.map(w =>
+    btn(w, async () => { f[key] = f[key].includes(w) ? f[key].filter(x => x !== w) : [...f[key], w]; draw(); await store(); }, 'chip' + (f[key].includes(w) ? ' on' : ''))))];
+  const pick = v => async () => {
+    // 大好きと合わなかったでは様子の選択肢が違うので、切り替えたら選び直す
+    f.v = f.v === v ? '' : v; f.signs = []; if (f.v !== 'love') f.points = [];
+    draw(); await store();
+  };
+  const draw = () => {
+    const memo = el('input', { value: f.memo, placeholder: 'ひとこと（例：ねずみを何度も探していた）' });
+    memo.onchange = async () => { f.memo = memo.value.trim(); await store(); };
+    box.replaceChildren(
+      el('div', { className: 'favhead' }, thumb(b, photos), el('span', { className: 'main' }, el('b', { textContent: b.title }), el('small', { textContent: reads ? `今回 ⭐${reads}` : '今回の記録なし' }))),
+      el('div', { className: 'chips' }, btn('♡ 大好き', pick('love'), 'chip love' + (f.v === 'love' ? ' on' : '')), btn('💧 合わなかった', pick('no'), 'chip' + (f.v === 'no' ? ' on' : ''))),
+      ...(f.v === 'love' ? [...group('どんな様子だった？', 'signs', FAV_SIGNS), ...group('どこが良さそう？', 'points', FAV_POINTS), memo] : []),
+      ...(f.v === 'no' ? [...group('どんな様子だった？', 'signs', FAV_BAD), memo] : []));
+  };
+  draw();
+  return box;
+}
+
+async function favPage() {
+  const [books, events, photos] = await Promise.all([all('books'), liveEvents(), all('photos')]);
+  const shelf = books.filter(onLoan).sort((a, b) => readsIn(events, b, lastLoan(b)) - readsIn(events, a, lastLoan(a)) || a.title.localeCompare(b.title, 'ja'));
+  pShow('return', '今回のお気に入り',
+    btn('← 返却チェックへ', returnCheck, 'chip'),
+    el('p', { className: 'note', textContent: '特に気に入っていた本だけに♡をつけます（5冊くらいに絞ると差が出ます）。押すとすぐ保存します。理由は、分かるものだけで大丈夫です。' }),
+    ...shelf.map(b => favCard(b, lastLoan(b), photos, events)),
+    shelf.length ? null : el('p', { className: 'empty', textContent: '借りている本はありません' }),
+    btn('返却チェックへ進む', returnCheck, 'wide'));
+}
+
 function bookRow(b, photos, s) {
   return el('button', { className: 'row-item', onclick: () => detailPage(b.id) },
     thumb(b, photos),
     el('span', { className: 'main' }, el('b', { textContent: b.title }),
       el('small', { textContent: [b.author, b.genre].filter(Boolean).join('・') || '情報なし' })),
-    el('span', { className: 'side' }, s.reads ? `⭐${s.reads}` : '', el('br'), FACES[s.face] || ''));
+    el('span', { className: 'side' }, s.reads ? `⭐${s.reads}` : '', el('br'), s.fav || '', FACES[s.face] || ''));
 }
 
 let shelfFilter = 'all', shelfQuery = '';
 async function parent() {
   const [books, events, photos] = await Promise.all([all('books'), liveEvents(), all('photos')]);
-  const st = stateOf(events), of = b => st[b.id] || { reads: 0, face: '' };
+  const st = stateOf(events), of = b => ({ reads: 0, face: '', ...st[b.id], fav: b.loans.length ? favMark(favOf(events, b, lastLoan(b))) : '' });
   const shelf = books.filter(onLoan), returned = books.filter(b => !onLoan(b));
   const due = shelf.map(b => lastLoan(b).due).sort()[0];
   const left = due ? Math.round((Date.parse(due) - Date.parse(today())) / 86400000) : 0;
@@ -57,7 +107,7 @@ async function parent() {
   const list = el('div');
   const chips = el('div', { className: 'chips' });
   const FILTERS = [['all', 'すべて', () => true], ['often', 'よく読む順', b => of(b).reads > 0],
-    ['unread', 'まだ読んでない', unread], ['voice', '声あり', b => photos.some(p => p.book === b.id && p.type === 'voice')], ['lack', '情報が足りない', lacking]];
+    ['unread', 'まだ読んでない', unread], ['fav', '♡大好き', b => of(b).fav === '♡'], ['voice', '声あり', b => photos.some(p => p.book === b.id && p.type === 'voice')], ['lack', '情報が足りない', lacking]];
   const draw = () => {
     const [, , test] = FILTERS.find(f => f[0] === shelfFilter);
     const q = shelfQuery.trim().toLowerCase();
@@ -105,6 +155,7 @@ async function detailPage(id) {
       fact('件名', (b.subjects || []).join('、')),
       fact('ISBN', b.isbn || '未登録'),
       fact('図書館の番号', b.id)),
+    b.loans.length ? favCard(b, lastLoan(b), photos, events) : null,
     history,
     voices.length ? el('section', { className: 'card' }, ...voices.map(playable)) : null,
     pages.length ? el('div', { className: 'photos' }, ...pages.map(p => zoomable(p.blob))) : null,
@@ -202,7 +253,7 @@ async function returnCheck() {
     note.textContent = '';
     video.hidden ? stopCamera() : start();
   }, 'chip');
-  pShow('return', '返却チェック', msg, bar, allBtn, toggle, video, flip, note, list, finish);
+  pShow('return', '返却チェック', btn('♡ 先に、今回のお気に入りを選ぶ', favPage, 'wide pink'), msg, bar, allBtn, toggle, video, flip, note, list, finish);
   draw();
 }
 
