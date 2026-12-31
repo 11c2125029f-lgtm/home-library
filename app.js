@@ -64,8 +64,8 @@ async function decodeQr(text) {
 const stateOf = events => {
   const m = {};
   for (const e of [...events].sort((a, b) => a.at.localeCompare(b.at))) {
-    const s = m[e.book] || (m[e.book] = { reads: 0, face: '' });
-    if (e.type === 'read') s.reads++;
+    const s = m[e.book] || (m[e.book] = { reads: 0, nights: 0, face: '' });
+    if (e.type === 'read') { s.reads++; if (e.value === 'night') s.nights++; }
     if (e.type === 'face') s.face = e.value;
   }
   return m;
@@ -316,11 +316,12 @@ async function home() {
     let read = 0, yen = 0;
     const tiles = groups.get(date).map(({ b, loan }) => {
       // この貸出の期間に読んだかどうか
-      const n = events.filter(e => e.book === b.id && e.type === 'read' &&
-        localDay(e.at) >= loan.borrowed && (!loan.returned || localDay(e.at) <= loan.returned)).length;
+      const mine = events.filter(e => e.book === b.id && e.type === 'read' &&
+        localDay(e.at) >= loan.borrowed && (!loan.returned || localDay(e.at) <= loan.returned));
+      const n = mine.length;
       if (n) { read++; yen += b.price || 0; }
       const face = st[b.id] && st[b.id].face;
-      return tile(b, photos, n ? (face ? FACES[face] : '⭐') : '', () => bookPage(b.id));
+      return tile(b, photos, n ? (mine.some(e => e.value === 'night') ? '🌙' : '') + (face ? FACES[face] : '⭐') : '', () => bookPage(b.id));
     });
     const borrowing = groups.get(date).some(x => !x.loan.returned);
     if (borrowing) { readNow += read; yenNow += yen; }
@@ -345,10 +346,11 @@ async function home() {
 // 日ごとに読んだ本の冊数を出す（同じ日に同じ本を何回読んでも1冊）。日を押すと、その日の本が並ぶ
 async function calendarPage(month, day, asParent) {
   const [books, events, photos] = await Promise.all([all('books'), liveEvents(), all('photos')]);
-  const byDay = new Map();
+  const byDay = new Map(), nightDays = new Set();
   for (const e of events) {
     if (e.type !== 'read') continue;
     const d = localDay(e.at);
+    if (e.value === 'night') nightDays.add(d);
     if (!byDay.has(d)) byDay.set(d, new Map());
     byDay.get(d).set(e.book, (byDay.get(d).get(e.book) || 0) + 1);
   }
@@ -362,7 +364,7 @@ async function calendarPage(month, day, asParent) {
     const key = `${month}-${String(d).padStart(2, '0')}`, n = byDay.has(key) ? byDay.get(key).size : 0;
     cells.push(el('button', { className: ['day', n && 'has', key === day && 'sel', key === today() && 'now'].filter(Boolean).join(' '),
       onclick: () => calendarPage(month, key, asParent) },
-      el('small', { textContent: d }), el('strong', { textContent: n ? `⭐${n}` : '' })));
+      el('small', { textContent: d }), el('strong', { textContent: n ? `⭐${n}` : '' }), el('em', { textContent: nightDays.has(key) ? '🌙' : '' })));
   }
   const days = [...byDay.keys()].filter(k => k.startsWith(month));
   const books1 = new Set(days.flatMap(k => [...byDay.get(k).keys()]));
@@ -419,6 +421,24 @@ async function undoRead(event) {
   scheduleSync();
 }
 
+// 寝かしつけで読んだ記録。直前(30分以内)に⭐が付いていたら🌙に置き換えて、2回に数えない
+async function recordNight(id) {
+  const last = (await liveEvents()).filter(e => e.book === id && e.type === 'read').sort((a, b) => a.at.localeCompare(b.at)).pop();
+  const recent = last && Date.now() - Date.parse(last.at) < 30 * 60 * 1000;
+  if (recent && last.value === 'night') return;
+  if (recent) await undoRead(last);
+  await addEvent(id, 'read', 'night');
+}
+// 子どもが間違って押さないように、1秒の長押しで記録する
+function nightButton(id) {
+  const b = el('button', { className: 'night', textContent: '🌙 ねかしつけで よんだ（長押し）' });
+  let hold;
+  b.onpointerdown = () => { hold = setTimeout(async () => { await recordNight(id); beep(); bookPage(id, true); }, 1000); };
+  b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearTimeout(hold);
+  b.oncontextmenu = e => e.preventDefault();
+  return el('div', { className: 'row' }, b);
+}
+
 // 短い時間の「ピッ」の繰り返しは1回と数える
 async function recordRead(id, gapSec) {
   const last = (await liveEvents()).filter(e => e.book === id && e.type === 'read').sort((a, b) => a.at.localeCompare(b.at)).pop();
@@ -432,7 +452,7 @@ async function bookPage(id, quiet) {
   hero.classList.add('hero');
   show(
     hero,
-    el('div', { className: 'row count', textContent: s.reads ? '⭐'.repeat(Math.min(s.reads, 10)) : '' }),
+    el('div', { className: 'row count', textContent: events.filter(e => e.book === id && e.type === 'read').sort((x, y) => x.at.localeCompare(y.at)).slice(-10).map(e => e.value === 'night' ? '🌙' : '⭐').join('') }),
     el('div', { className: 'row' }, ...Object.entries(FACES).map(([k, f]) =>
       btn(f, async () => { await addEvent(id, 'face', k); beep(); bookPage(id); }, 'big sub' + (s.face === k ? ' on' : '')))),
     el('div', { className: 'row' },
@@ -449,6 +469,7 @@ async function bookPage(id, quiet) {
         b.ndc && `図書館の分類：${b.ndc}${b.ndc.startsWith('726') ? '（絵本）' : ''}`,
         (b.subjects || []).length && `件名：${b.subjects.join('、')}`].filter(Boolean).join('　') }),
       el('p', { className: 'note', textContent: [b.author, b.infoSrc === 'guess' ? '※書名からの推定' : b.infoSrc === 'memory' ? '※AIの知識から（未確認）' : '', editionNote(b)].filter(Boolean).join('　') })),
+    onLoan(b) && nightButton(id),
     el('div', { className: 'bottom' }, btn('🏠', home, 'big'))
   );
   // 録音した直後は、書名を読み上げない

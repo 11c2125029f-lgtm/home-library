@@ -83,7 +83,7 @@ function bookRow(b, photos, s) {
     thumb(b, photos),
     el('span', { className: 'main' }, el('b', { textContent: b.title }),
       el('small', { textContent: [b.author, b.genre].filter(Boolean).join('・') || '情報なし' })),
-    el('span', { className: 'side' }, s.reads ? `⭐${s.reads}` : '', el('br'), s.fav || '', FACES[s.face] || ''));
+    el('span', { className: 'side' }, s.reads ? `⭐${s.reads}` : '', s.nights ? ` 🌙${s.nights}` : '', el('br'), s.fav || '', FACES[s.face] || ''));
 }
 
 let shelfFilter = 'all', shelfQuery = '';
@@ -135,7 +135,7 @@ async function detailPage(id) {
   const reads = events.filter(e => e.book === id && e.type === 'read').sort((a, b) => b.at.localeCompare(a.at));
   const when = at => { const d = new Date(at); return `${jpDate(localDay(at))} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
   const history = reads.length ? el('details', { open: opened }, el('summary', { textContent: `読んだ記録 ${reads.length}回（まちがいは取り消せます）` }),
-    ...reads.map(e => el('div', { className: 'row-item' }, el('span', { className: 'main', textContent: when(e.at) }),
+    ...reads.map(e => el('div', { className: 'row-item' }, el('span', { className: 'main', textContent: `${e.value === 'night' ? '🌙 ' : ''}${when(e.at)}` }),
       btn('取り消す', async () => { if (!confirm(`${when(e.at)} の記録を取り消しますか？`)) return; await undoRead(e); detailPage(id); }, 'chip')))) : null;
   const pages = photos.filter(p => p.book === id && p.type === 'page');
   const voices = photos.filter(p => p.book === id && p.type === 'voice');
@@ -148,7 +148,7 @@ async function detailPage(id) {
       el('small', { textContent: b.infoSrc === 'guess' ? '※書名からの推定です' : b.infoSrc === 'memory' ? '※AIの知識からで、未確認です' : '' }),
       el('small', { textContent: editionNote(b) })),
     el('table', { className: 'facts' },
-      fact('読んだ', `${s.reads}回 ${FACES[s.face] || ''}`),
+      fact('読んだ', `${s.reads}回${s.nights ? `（うち寝かしつけ ${s.nights}回）` : ''} ${FACES[s.face] || ''}`),
       fact('値段', b.price ? `${b.price.toLocaleString()}円（税抜）` : '未登録'),
       ...b.loans.slice().reverse().map(l => fact('借りた', `${l.borrowed} 〜 ${l.returned ? `${l.returned} 返却` : `期限 ${l.due}`}`)),
       fact('分類', [cLabel(b.ccode), b.ndc && `図書館 ${b.ndc}`].filter(Boolean).join('／')),
