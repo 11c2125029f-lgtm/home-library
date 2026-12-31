@@ -257,7 +257,7 @@ const playable = p => el('div', { className: 'voice' },
 
 /* ---------- 新しい版への切り替え ---------- */
 // 開きっぱなしや端末に残った古い画面のままにならないよう、版が変わっていたら読み直す
-const VERSION = '20261231-1501';
+const VERSION = '20261231-1503';
 async function checkUpdate() {
   try {
     const { v } = await (await fetch('version.json', { cache: 'no-store' })).json();
@@ -434,24 +434,19 @@ async function undoRead(event) {
   // 古い記録には番号(uid)が無いので、先に振る
   if (!event.uid) { event.uid = crypto.randomUUID(); await put('events', event); }
   await put('events', { book: event.book, type: 'undo', ref: event.uid, at: new Date().toISOString(), uid: crypto.randomUUID() });
+  // 🌙に置き換えた⭐があれば戻す
+  if (event.was) await put('events', { uid: crypto.randomUUID(), book: event.book, type: 'read', value: '', at: event.was });
   scheduleSync();
 }
 
-// 寝かしつけで読んだ記録。直前(30分以内)に⭐が付いていたら🌙に置き換えて、2回に数えない
+// 寝かしつけで読んだ記録。1冊につき1日1回を積み重ねる。直前(30分以内)の⭐は🌙に置き換えて、2回に数えない
 async function recordNight(id) {
-  const last = (await liveEvents()).filter(e => e.book === id && e.type === 'read').sort((a, b) => a.at.localeCompare(b.at)).pop();
+  const reads = (await liveEvents()).filter(e => e.book === id && e.type === 'read').sort((a, b) => a.at.localeCompare(b.at));
+  if (reads.some(e => e.value === 'night' && localDay(e.at) === today())) return;
+  const last = reads.pop();
   const recent = last && Date.now() - Date.parse(last.at) < 30 * 60 * 1000;
-  if (recent && last.value === 'night') return;
   if (recent) await undoRead(last);
   await put('events', { uid: crypto.randomUUID(), book: id, type: 'read', value: 'night', at: new Date().toISOString(), was: recent ? last.at : '' });
-  scheduleSync();
-}
-// 今日の🌙を外す。置き換えた⭐があれば戻す
-async function removeNight(id) {
-  const e = (await liveEvents()).filter(x => x.book === id && x.type === 'read' && x.value === 'night' && localDay(x.at) === today()).pop();
-  if (!e) return;
-  await undoRead(e);
-  if (e.was) await put('events', { uid: crypto.randomUUID(), book: id, type: 'read', value: '', at: e.was });
   scheduleSync();
 }
 // 子どもが間違って押さないように、1秒の長押しで記録する

@@ -85,12 +85,12 @@ function bookRow(b, photos, s) {
       el('small', { textContent: [b.author, b.genre].filter(Boolean).join('・') || '情報なし' })),
     el('span', { className: 'side' }, s.reads > (s.nights || 0) ? `⭐${s.reads - (s.nights || 0)}` : '', s.nights ? ` 🌙${s.nights}` : '', el('br'), s.fav || '', FACES[s.face] || ''));
   if (!onLoan(b)) return row;
-  // 寝かしつけの🌙は、一覧で続けて押せるようにする（もう一度押すと外れる）
-  const moon = el('button', { className: 'moon' + (s.tonight ? ' on' : ''), textContent: '🌙', ariaLabel: `${b.title} を今夜の寝かしつけで読んだ` });
+  // 寝かしつけの🌙は、一覧で続けて押せるようにする。今日の分が付くと色が変わる。取り消しは本の詳細で行う
+  const moon = el('button', { className: 'moon' + (s.tonight ? ' on' : ''), textContent: '🌙', ariaLabel: `${b.title} を今夜の寝かしつけで読んだ`, disabled: Boolean(s.tonight) });
   const wrap = el('div', { className: 'rowwrap' }, row, moon);
   moon.onclick = async () => {
     moon.disabled = true;
-    await (s.tonight ? removeNight(b.id) : recordNight(b.id));
+    await recordNight(b.id);
     const events = await liveEvents();
     wrap.replaceWith(bookRow(b, photos, { reads: 0, face: '', ...stateOf(events)[b.id], fav: favMark(favOf(events, b, lastLoan(b))) }));
   };
@@ -134,7 +134,7 @@ async function parent() {
   const search = el('input', { type: 'search', placeholder: '書名・作者・テーマで探す', value: shelfQuery });
   search.oninput = () => { shelfQuery = search.value; draw(); };
   draw();
-  pShow('shelf', '本棚', card, calendar, search, chips, el('p', { className: 'note', textContent: '寝かしつけで読んだ本は、右の🌙を押すだけで記録できます（もう一度押すと外れます）' }), list);
+  pShow('shelf', '本棚', card, calendar, search, chips, el('p', { className: 'note', textContent: '寝かしつけで読んだ本は、右の🌙を押します（1晩1回ずつ増えます）。まちがえたら、本を開いて「読んだ記録」から取り消せます' }), list);
   screen = () => { if (document.activeElement !== search) parent(); };
 }
 
@@ -145,8 +145,8 @@ async function detailPage(id) {
   const fact = (k, v) => v ? el('tr', null, el('th', { textContent: k }), el('td', { textContent: v })) : null;
   const reads = events.filter(e => e.book === id && e.type === 'read').sort((a, b) => b.at.localeCompare(a.at));
   const when = at => { const d = new Date(at); return `${jpDate(localDay(at))} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
-  const history = reads.length ? el('details', { open: opened }, el('summary', { textContent: `読んだ記録 ${reads.length}回（まちがいは取り消せます）` }),
-    ...reads.map(e => el('div', { className: 'row-item' }, el('span', { className: 'main', textContent: `${e.value === 'night' ? '🌙 ' : ''}${when(e.at)}` }),
+  const history = reads.length ? el('details', { open: opened }, el('summary', { textContent: `読んだ記録 ${reads.length}回（まちがいはここで直せます）` }),
+    ...reads.map(e => el('div', { className: 'row-item' }, el('span', { className: 'main', textContent: `${e.value === 'night' ? '🌙' : '⭐'} ${when(e.at)}` }),
       btn('取り消す', async () => { if (!confirm(`${when(e.at)} の記録を取り消しますか？`)) return; await undoRead(e); detailPage(id); }, 'chip')))) : null;
   const pages = photos.filter(p => p.book === id && p.type === 'page');
   const voices = photos.filter(p => p.book === id && p.type === 'voice');
@@ -159,6 +159,7 @@ async function detailPage(id) {
       el('small', { textContent: b.infoSrc === 'guess' ? '※書名からの推定です' : b.infoSrc === 'memory' ? '※AIの知識からで、未確認です' : '' }),
       el('small', { textContent: editionNote(b) })),
     onLoan(b) ? btn('🌙 寝かしつけで読んだ', async () => { if (!confirm(`「${b.title}」を寝かしつけで読んだ記録をつけますか？`)) return; await recordNight(id); detailPage(id); }, 'wide') : null,
+    history,
     el('table', { className: 'facts' },
       fact('読んだ', `${s.reads}回${s.nights ? `（うち寝かしつけ ${s.nights}回）` : ''} ${FACES[s.face] || ''}`),
       fact('値段', b.price ? `${b.price.toLocaleString()}円（税抜）` : '未登録'),
@@ -168,7 +169,6 @@ async function detailPage(id) {
       fact('ISBN', b.isbn || '未登録'),
       fact('図書館の番号', b.id)),
     b.loans.length ? favCard(b, lastLoan(b), photos, events) : null,
-    history,
     voices.length ? el('section', { className: 'card' }, ...voices.map(playable)) : null,
     pages.length ? el('div', { className: 'photos' }, ...pages.map(p => zoomable(p.blob))) : null,
     btn('本の情報を直す', () => editPage(id), 'wide sub'),
