@@ -255,6 +255,22 @@ async function toggleRecording(id, button) {
 const playable = p => el('div', { className: 'voice' },
   el('small', { textContent: `🎤 ${jpDate(localDay(p.at))}` }), el('audio', { controls: true, src: URL.createObjectURL(p.blob) }));
 
+/* ---------- 新しい版への切り替え ---------- */
+// 開きっぱなしや端末に残った古い画面のままにならないよう、版が変わっていたら読み直す
+const VERSION = '20261231-1458';
+async function checkUpdate() {
+  try {
+    const { v } = await (await fetch('version.json', { cache: 'no-store' })).json();
+    const busy = (recorder && recorder.state === 'recording') || cam.stream || /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+    if (v === VERSION || busy || sessionStorage.getItem('updated') === v) return;
+    sessionStorage.setItem('updated', v);
+    await Promise.all(['./', 'index.html', 'app.js', 'sync.js', 'lookup.js', 'parent.js'].map(f => fetch(f, { cache: 'reload' })));
+    location.reload();
+  } catch (e) { /* 電波が無いときは今の版のまま */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+addEventListener('load', checkUpdate);
+
 function show(...nodes) {
   stopRecording();
   stopCamera();
@@ -459,8 +475,6 @@ async function bookPage(id, quiet) {
       onLoan(b) && btn(s.reads ? '🔁 もういっかい' : '📖 よんだ', async () => { await recordRead(id, 5); beep(); bookPage(id); }, 'big'),
       btn('📸 すきなページ', () => shoot(id, 'page'), 'big'),
       el('button', { className: 'big', textContent: '🎤 よんでね', onclick: e => toggleRecording(id, e.currentTarget) })),
-    el('div', { className: 'voices' }, ...photos.filter(p => p.book === id && p.type === 'voice').map(playable)),
-    el('div', { className: 'photos' }, ...photos.filter(p => p.book === id && p.type === 'page').map(p => zoomable(p.blob))),
     // 親向けの本の情報。確かでないものは、その旨を添える
     (b.genre || b.ccode || b.ndc) && el('div', { className: 'info' },
       el('p', null, el('b', { textContent: b.genre || '' }), ...(b.themes || []).map(t => el('span', { className: 'tag', textContent: t }))),
@@ -470,6 +484,8 @@ async function bookPage(id, quiet) {
         (b.subjects || []).length && `件名：${b.subjects.join('、')}`].filter(Boolean).join('　') }),
       el('p', { className: 'note', textContent: [b.author, b.infoSrc === 'guess' ? '※書名からの推定' : b.infoSrc === 'memory' ? '※AIの知識から（未確認）' : '', editionNote(b)].filter(Boolean).join('　') })),
     onLoan(b) && nightButton(id),
+    el('div', { className: 'voices' }, ...photos.filter(p => p.book === id && p.type === 'voice').map(playable)),
+    el('div', { className: 'photos' }, ...photos.filter(p => p.book === id && p.type === 'page').map(p => zoomable(p.blob))),
     el('div', { className: 'bottom' }, btn('🏠', home, 'big'))
   );
   // 録音した直後は、書名を読み上げない

@@ -268,5 +268,6 @@ function settingsPage() {
       el('small', { textContent: '開くと本棚が出ます。娘さんの端末ではオフに' })), role),
     item('スマホ・タブレットの同期', syncConfig() ? syncStatus || 'つながっています' : 'まだつないでいません', pairPage),
     item('QRコードで取り込む', '貸出の一覧をQRから登録', importPage),
-    item('バックアップ', 'ファイルに書き出す・戻す', backupPage));
+    item('バックアップ', 'ファイルに書き出す・戻す', backupPage),
+    el('p', { className: 'note', textContent: `アプリの版 ${VERSION}` }));
 }
