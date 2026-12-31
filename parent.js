@@ -79,11 +79,22 @@ async function favPage() {
 }
 
 function bookRow(b, photos, s) {
-  return el('button', { className: 'row-item', onclick: () => detailPage(b.id) },
+  const row = el('button', { className: 'row-item', onclick: () => detailPage(b.id) },
     thumb(b, photos),
     el('span', { className: 'main' }, el('b', { textContent: b.title }),
       el('small', { textContent: [b.author, b.genre].filter(Boolean).join('・') || '情報なし' })),
     el('span', { className: 'side' }, s.reads ? `⭐${s.reads}` : '', s.nights ? ` 🌙${s.nights}` : '', el('br'), s.fav || '', FACES[s.face] || ''));
+  if (!onLoan(b)) return row;
+  // 寝かしつけの🌙は、一覧で続けて押せるようにする（もう一度押すと外れる）
+  const moon = el('button', { className: 'moon' + (s.tonight ? ' on' : ''), textContent: '🌙', ariaLabel: `${b.title} を今夜の寝かしつけで読んだ` });
+  const wrap = el('div', { className: 'rowwrap' }, row, moon);
+  moon.onclick = async () => {
+    moon.disabled = true;
+    await (s.tonight ? removeNight(b.id) : recordNight(b.id));
+    const events = await liveEvents();
+    wrap.replaceWith(bookRow(b, photos, { reads: 0, face: '', ...stateOf(events)[b.id], fav: favMark(favOf(events, b, lastLoan(b))) }));
+  };
+  return wrap;
 }
 
 let shelfFilter = 'all', shelfQuery = '';
@@ -123,7 +134,7 @@ async function parent() {
   const search = el('input', { type: 'search', placeholder: '書名・作者・テーマで探す', value: shelfQuery });
   search.oninput = () => { shelfQuery = search.value; draw(); };
   draw();
-  pShow('shelf', '本棚', card, calendar, search, chips, list);
+  pShow('shelf', '本棚', card, calendar, search, chips, el('p', { className: 'note', textContent: '寝かしつけで読んだ本は、右の🌙を押すだけで記録できます（もう一度押すと外れます）' }), list);
   screen = () => { if (document.activeElement !== search) parent(); };
 }
 

@@ -65,7 +65,7 @@ const stateOf = events => {
   const m = {};
   for (const e of [...events].sort((a, b) => a.at.localeCompare(b.at))) {
     const s = m[e.book] || (m[e.book] = { reads: 0, nights: 0, face: '' });
-    if (e.type === 'read') { s.reads++; if (e.value === 'night') s.nights++; }
+    if (e.type === 'read') { s.reads++; if (e.value === 'night') { s.nights++; if (localDay(e.at) === today()) s.tonight = true; } }
     if (e.type === 'face') s.face = e.value;
   }
   return m;
@@ -257,7 +257,7 @@ const playable = p => el('div', { className: 'voice' },
 
 /* ---------- 新しい版への切り替え ---------- */
 // 開きっぱなしや端末に残った古い画面のままにならないよう、版が変わっていたら読み直す
-const VERSION = '20261231-1458';
+const VERSION = '20261231-1500';
 async function checkUpdate() {
   try {
     const { v } = await (await fetch('version.json', { cache: 'no-store' })).json();
@@ -443,7 +443,16 @@ async function recordNight(id) {
   const recent = last && Date.now() - Date.parse(last.at) < 30 * 60 * 1000;
   if (recent && last.value === 'night') return;
   if (recent) await undoRead(last);
-  await addEvent(id, 'read', 'night');
+  await put('events', { uid: crypto.randomUUID(), book: id, type: 'read', value: 'night', at: new Date().toISOString(), was: recent ? last.at : '' });
+  scheduleSync();
+}
+// 今日の🌙を外す。置き換えた⭐があれば戻す
+async function removeNight(id) {
+  const e = (await liveEvents()).filter(x => x.book === id && x.type === 'read' && x.value === 'night' && localDay(x.at) === today()).pop();
+  if (!e) return;
+  await undoRead(e);
+  if (e.was) await put('events', { uid: crypto.randomUUID(), book: id, type: 'read', value: '', at: e.was });
+  scheduleSync();
 }
 // 子どもが間違って押さないように、1秒の長押しで記録する
 function nightButton(id) {
