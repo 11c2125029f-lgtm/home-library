@@ -147,6 +147,7 @@ async function detailPage(id) {
       el('p', { textContent: b.summary || '概要はまだありません' }),
       el('small', { textContent: b.infoSrc === 'guess' ? '※書名からの推定です' : b.infoSrc === 'memory' ? '※AIの知識からで、未確認です' : '' }),
       el('small', { textContent: editionNote(b) })),
+    onLoan(b) ? btn('🌙 寝かしつけで読んだ', async () => { if (!confirm(`「${b.title}」を寝かしつけで読んだ記録をつけますか？`)) return; await recordNight(id); detailPage(id); }, 'wide') : null,
     el('table', { className: 'facts' },
       fact('読んだ', `${s.reads}回${s.nights ? `（うち寝かしつけ ${s.nights}回）` : ''} ${FACES[s.face] || ''}`),
       fact('値段', b.price ? `${b.price.toLocaleString()}円（税抜）` : '未登録'),
