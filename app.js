@@ -257,7 +257,7 @@ const playable = p => el('div', { className: 'voice' },
 
 /* ---------- 新しい版への切り替え ---------- */
 // 開きっぱなしや端末に残った古い画面のままにならないよう、版が変わっていたら読み直す
-const VERSION = '20261231-1503';
+const VERSION = '20270101-0017';
 async function checkUpdate() {
   try {
     const { v } = await (await fetch('version.json', { cache: 'no-store' })).json();
@@ -337,7 +337,7 @@ async function home() {
       const n = mine.length;
       if (n) { read++; yen += b.price || 0; }
       const face = st[b.id] && st[b.id].face;
-      return tile(b, photos, n ? (mine.some(e => e.value === 'night') ? '🌙' : '') + (face ? FACES[face] : '⭐') : '', () => bookPage(b.id));
+      return tile(b, photos, n ? (mine.some(e => e.value === 'night') ? '🌙' : '') + (face ? FACES[face] : mine.some(e => e.value !== 'night') ? '⭐' : '') : '', () => bookPage(b.id));
     });
     const borrowing = groups.get(date).some(x => !x.loan.returned);
     if (borrowing) { readNow += read; yenNow += yen; }
@@ -380,7 +380,7 @@ async function calendarPage(month, day, asParent) {
     const key = `${month}-${String(d).padStart(2, '0')}`, n = byDay.has(key) ? byDay.get(key).size : 0;
     cells.push(el('button', { className: ['day', n && 'has', key === day && 'sel', key === today() && 'now'].filter(Boolean).join(' '),
       onclick: () => calendarPage(month, key, asParent) },
-      el('small', { textContent: d }), el('strong', { textContent: n ? `⭐${n}` : '' }), el('em', { textContent: nightDays.has(key) ? '🌙' : '' })));
+      el('small', { textContent: d }), el('strong', { textContent: n ? `${n}冊` : '' }), el('em', { textContent: nightDays.has(key) ? '🌙' : '' })));
   }
   const days = [...byDay.keys()].filter(k => k.startsWith(month));
   const books1 = new Set(days.flatMap(k => [...byDay.get(k).keys()]));
