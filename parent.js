@@ -83,7 +83,7 @@ function bookRow(b, photos, s) {
     thumb(b, photos),
     el('span', { className: 'main' }, el('b', { textContent: b.title }),
       el('small', { textContent: [b.author, b.genre].filter(Boolean).join('・') || '情報なし' })),
-    el('span', { className: 'side' }, s.reads ? `⭐${s.reads}` : '', s.nights ? ` 🌙${s.nights}` : '', el('br'), s.fav || '', FACES[s.face] || ''));
+    el('span', { className: 'side' }, s.reads > (s.nights || 0) ? `⭐${s.reads - (s.nights || 0)}` : '', s.nights ? ` 🌙${s.nights}` : '', el('br'), s.fav || '', FACES[s.face] || ''));
   if (!onLoan(b)) return row;
   // 寝かしつけの🌙は、一覧で続けて押せるようにする（もう一度押すと外れる）
   const moon = el('button', { className: 'moon' + (s.tonight ? ' on' : ''), textContent: '🌙', ariaLabel: `${b.title} を今夜の寝かしつけで読んだ` });
