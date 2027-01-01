@@ -257,7 +257,7 @@ const playable = p => el('div', { className: 'voice' },
 
 /* ---------- 新しい版への切り替え ---------- */
 // 開きっぱなしや端末に残った古い画面のままにならないよう、版が変わっていたら読み直す
-const VERSION = '20270101-0017';
+const VERSION = '20270101-0951';
 async function checkUpdate() {
   try {
     const { v } = await (await fetch('version.json', { cache: 'no-store' })).json();
@@ -362,11 +362,11 @@ async function home() {
 // 日ごとに読んだ本の冊数を出す（同じ日に同じ本を何回読んでも1冊）。日を押すと、その日の本が並ぶ
 async function calendarPage(month, day, asParent) {
   const [books, events, photos] = await Promise.all([all('books'), liveEvents(), all('photos')]);
-  const byDay = new Map(), nightDays = new Set();
+  const byDay = new Map(), nightDays = new Set(), nightBooks = new Set();
   for (const e of events) {
     if (e.type !== 'read') continue;
     const d = localDay(e.at);
-    if (e.value === 'night') nightDays.add(d);
+    if (e.value === 'night') { nightDays.add(d); nightBooks.add(d + ' ' + e.book); }
     if (!byDay.has(d)) byDay.set(d, new Map());
     byDay.get(d).set(e.book, (byDay.get(d).get(e.book) || 0) + 1);
   }
@@ -391,7 +391,7 @@ async function calendarPage(month, day, asParent) {
     el('div', { className: 'cal' }, ...cells),
     day ? el('h2', { className: 'calsum', textContent: `${m === Number(day.slice(5, 7)) ? Number(day.slice(8)) + '日' : ''}　${picked.length ? picked.length + '冊' : 'まだ ないよ'}` }) : null,
     el('div', { className: 'shelf' }, ...picked.map(({ b, times }) =>
-      tile(b, photos, times > 1 ? `×${times}` : '', () => asParent ? detailPage(b.id) : bookPage(b.id))))
+      tile(b, photos, (nightBooks.has(`${day} ${b.id}`) ? '🌙' : '') + (times > 1 ? `×${times}` : ''), () => asParent ? detailPage(b.id) : bookPage(b.id))))
   ];
   if (asParent) pShow('shelf', '読書カレンダー', ...body);
   else show(...body, el('div', { className: 'bottom' }, btn('🏠', home, 'big')));
