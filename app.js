@@ -257,7 +257,7 @@ const playable = p => el('div', { className: 'voice' },
 
 /* ---------- 新しい版への切り替え ---------- */
 // 開きっぱなしや端末に残った古い画面のままにならないよう、版が変わっていたら読み直す
-const VERSION = '20270101-1410';
+const VERSION = '20270101-1414';
 async function checkUpdate() {
   try {
     const { v } = await (await fetch('version.json', { cache: 'no-store' })).json();
@@ -530,7 +530,9 @@ function backCode(id) {
     await put('books', b);
     scheduleSync();
   };
-  show(video, msg, el('div', { className: 'row' }, btn('↩️ もどる', () => detailPage(id), 'big sub'), flipButton(() => backCode(id))));
+  show(video, msg, el('div', { className: 'row' }, btn('↩️ もどる', () => detailPage(id), 'big sub'), flipButton(() => backCode(id))),
+    // シールで隠れているときや、海外の本は、数字を手で入れる
+    el('div', { className: 'row' }, btn('⌨️ 読めないときは数字を入れる', () => editPage(id))));
   withCamera(scan(video, async text => {
     if (!eanOk(text)) return false;
     if (/^97[89]/.test(text)) got.isbn = text;

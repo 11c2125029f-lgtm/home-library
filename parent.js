@@ -178,17 +178,26 @@ async function detailPage(id) {
 }
 
 // 本の情報を手で直す。空欄にした項目は、元の値のまま
+// 手で入れた番号を13桁にそろえる。古い本は10桁（末尾がXのこともある）。打ち間違いは空にする
+function toIsbn13(text) {
+  const c = String(text).normalize('NFKC').toUpperCase().replace(/[^0-9X]/g, '');
+  if (/^97[89][0-9]{10}$/.test(c)) return eanOk(c) ? c : '';
+  if (!/^[0-9]{9}[0-9X]$/.test(c) || [...c].reduce((a, d, i) => a + (d === 'X' ? 10 : Number(d)) * (10 - i), 0) % 11) return '';
+  const body = '978' + c.slice(0, 9);
+  return body + (10 - [...body].reduce((a, d, i) => a + Number(d) * (i % 2 ? 3 : 1), 0) % 10) % 10;
+}
+
 async function editPage(id) {
   const b = await getBook(id);
   const field = (label, value, props) => { const input = el(props && props.rows ? 'textarea' : 'input', { ...props }); input.value = value || ''; return [el('label', null, label, input), input]; };
-  const [tl, title] = field('書名', b.title), [al, author] = field('作者', b.author), [il, isbn] = field('ISBN（13桁）', b.isbn, { inputMode: 'numeric' });
+  const [tl, title] = field('書名', b.title), [al, author] = field('作者', b.author), [il, isbn] = field('ISBN（10桁か13桁。本に印刷された数字）', b.isbn);
   const [pl, price] = field('値段（税抜・円）', b.price || '', { inputMode: 'numeric' }), [gl, genre] = field('ジャンル', b.genre);
   const [hl, themes] = field('テーマ（「、」で区切る）', (b.themes || []).join('、')), [sl, summary] = field('概要', b.summary, { rows: 4 });
   const msg = el('p');
   // openBD はアプリから直接引ける（ISBN指定のみ）
   const search = btn('ISBNから調べて入れる', async () => {
-    const code = isbn.value.replace(/[^0-9]/g, '');
-    if (code.length !== 13) { msg.textContent = 'ISBN（13桁）を入れてください'; return; }
+    const code = toIsbn13(isbn.value);
+    if (!code) { msg.textContent = 'ISBNの数字を確認してください'; return; }
     msg.textContent = '調べています…';
     try {
       const [r] = await (await fetch('https://api.openbd.jp/v1/get?isbn=' + code)).json();
@@ -201,7 +210,8 @@ async function editPage(id) {
     } catch (e) { msg.textContent = '調べられません: ' + e.message; }
   }, 'wide sub');
   const save = btn('保存', async () => {
-    const now = await getBook(id), code = isbn.value.replace(/[^0-9]/g, '');
+    const now = await getBook(id), code = toIsbn13(isbn.value);
+    if (isbn.value.trim() && !code) { msg.textContent = 'ISBNの数字が合いません。見直してください'; msg.scrollIntoView({ block: 'center' }); return; }
     if (title.value.trim()) now.title = title.value.trim();
     if (author.value.trim()) now.author = author.value.trim();
     if (code) now.isbn = code;
