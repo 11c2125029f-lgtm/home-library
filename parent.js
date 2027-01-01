@@ -82,7 +82,8 @@ function bookRow(b, photos, s) {
   const row = el('button', { className: 'row-item', onclick: () => detailPage(b.id) },
     thumb(b, photos),
     el('span', { className: 'main' }, el('b', { textContent: b.title }),
-      el('small', { textContent: [b.author, b.genre].filter(Boolean).join('・') || '情報なし' })),
+      el('small', { textContent: [b.author, b.genre].filter(Boolean).join('・') || '情報なし' }),
+      el('small', { className: 'yen', textContent: b.price ? `${b.price.toLocaleString()}円（税抜）` : '値段未登録' })),
     el('span', { className: 'side' }, s.reads > (s.nights || 0) ? `⭐${s.reads - (s.nights || 0)}` : '', s.nights ? ` 🌙${s.nights}` : '', el('br'), s.fav || '', FACES[s.face] || ''));
   if (!onLoan(b)) return row;
   // 寝かしつけの🌙は、一覧で続けて押せるようにする。今日の分が付くと色が変わる。取り消しは本の詳細で行う
