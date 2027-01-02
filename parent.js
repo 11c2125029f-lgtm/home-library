@@ -66,6 +66,7 @@ function thumb(b, photos) {
 const FAV_SIGNS = ['自分から持ってきた', '「もう1回」と言った', 'ことばやせりふを覚えて言った', 'まねした・遊びに出た', '指さし・質問・おしゃべりが多かった', '寝る前などに決まって選んだ'];
 const FAV_POINTS = ['絵・色', 'ことばの繰り返し・音', 'お話の展開', '笑えるところ', '動物・生き物', '乗り物', '食べ物', '身近な生活', '探す・当てる・しかけ', '歌・体を動かす'];
 const FAV_BAD = ['途中で離れた', 'こわがった・嫌がった', 'まだ難しそうだった', 'すすめても選ばなかった'];
+const favLoan = b => lastLoan(b) || (b.own ? { borrowed: '0000-home', returned: '' } : null);
 const favMark = f => f.v === 'love' ? '♡' : f.v === 'no' ? '💧' : '';
 
 // 本と貸出ごとに、いちばん新しい記録を使う
@@ -92,7 +93,7 @@ function favCard(b, loan, photos, events) {
     const memo = el('input', { value: f.memo, placeholder: 'ひとこと（例：ねずみを何度も探していた）' });
     memo.onchange = async () => { f.memo = memo.value.trim(); await store(); };
     box.replaceChildren(
-      el('div', { className: 'favhead' }, thumb(b, photos), el('span', { className: 'main' }, el('b', { textContent: b.title }), el('small', { textContent: reads ? `今回 ⭐${reads}` : '今回の記録なし' }))),
+      el('div', { className: 'favhead' }, thumb(b, photos), el('span', { className: 'main' }, el('b', { textContent: b.title }), el('small', { textContent: reads ? `${b.own ? 'これまで' : '今回'} ⭐${reads}` : b.own ? '記録なし' : '今回の記録なし' }))),
       el('div', { className: 'chips' }, btn('♡ 大好き', pick('love'), 'chip love' + (f.v === 'love' ? ' on' : '')), btn('💧 合わなかった', pick('no'), 'chip' + (f.v === 'no' ? ' on' : ''))),
       ...(f.v === 'love' ? [...group('どんな様子だった？', 'signs', FAV_SIGNS), ...group('どこが良さそう？', 'points', FAV_POINTS), memo] : []),
       ...(f.v === 'no' ? [...group('どんな様子だった？', 'signs', FAV_BAD), memo] : []));
@@ -121,11 +122,11 @@ function bookRow(b, photos, s, events) {
       el('small', { textContent: [b.author, b.genre].filter(Boolean).join('・') || '情報なし' }),
       el('small', { className: 'yen', textContent: b.price ? `${b.price.toLocaleString()}円（税抜）` : '値段未登録' }),
       counts ? el('small', { className: 'counts', textContent: counts }) : null));
-  if (!onLoan(b)) return row;
+  if (!readable(b)) return row;
   // 一覧で続けて押せるように、⭐と🌙を行の右に置く。取り消しは「元に戻す」か本の詳細で行う
   const day = recDay(), mine = events.filter(e => e.book === b.id && e.type === 'read' && localDay(e.at) === day);
   const night = mine.some(e => e.value === 'night'), star = mine.some(e => e.value !== 'night');
-  const early = day < lastLoan(b).borrowed; // 借りる前の日には付けられない
+  const early = !b.own && day < lastLoan(b).borrowed; // 借りる前の日には付けられない
   const wrap = el('div', { className: 'rowwrap' });
   const act = (icon, cls, on, label, disabled, run) => {
     const button = el('button', { className: cls + (on ? ' on' : ''), textContent: icon, ariaLabel: `${b.title} ${label}`, disabled });
@@ -133,7 +134,7 @@ function bookRow(b, photos, s, events) {
       button.disabled = true;
       const added = await run();
       const now = await liveEvents();
-      wrap.replaceWith(bookRow(b, photos, { reads: 0, face: '', ...stateOf(now)[b.id], fav: favMark(favOf(now, b, lastLoan(b))) }, now));
+      wrap.replaceWith(bookRow(b, photos, { reads: 0, face: '', ...stateOf(now)[b.id], fav: favMark(favOf(now, b, favLoan(b))) }, now));
       if (added) toast(`${icon}「${b.title}」に${md(day)}の記録をつけました`, added);
     };
     return button;
@@ -144,23 +145,28 @@ function bookRow(b, photos, s, events) {
   return wrap;
 }
 
-let shelfFilter = 'all', shelfQuery = '';
+let shelfFilter = 'all', shelfQuery = '', shelfPlace = 'lib';
 async function parent() {
   const [books, events, photos] = await Promise.all([all('books'), liveEvents(), all('photos')]);
-  const st = stateOf(events), of = b => ({ reads: 0, face: '', ...st[b.id], fav: b.loans.length ? favMark(favOf(events, b, lastLoan(b))) : '' });
-  const shelf = books.filter(onLoan), returned = books.filter(b => !onLoan(b));
-  const due = shelf.map(b => lastLoan(b).due).sort()[0];
+  const st = stateOf(events), of = b => ({ reads: 0, face: '', ...st[b.id], fav: favLoan(b) ? favMark(favOf(events, b, favLoan(b))) : '' });
+  const home1 = shelfPlace === 'home';
+  const mine = books.filter(b => Boolean(b.own) === home1); // 今の切り替えに入る本
+  const shelf = mine.filter(readable), returned = mine.filter(b => !readable(b));
+  const due = home1 ? '' : shelf.map(b => lastLoan(b).due).sort()[0];
   const left = due ? Math.round((Date.parse(due) - Date.parse(today())) / 86400000) : 0;
-  const unread = b => onLoan(b) && !readsIn(events, b, lastLoan(b));
+  const unread = b => readable(b) && !readsIn(events, b, favLoan(b));
   const noPrice = shelf.filter(b => !b.price).length;
   const stat = (value, label) => el('div', null, el('b', { textContent: value }), el('small', { textContent: label }));
 
+  const place = el('div', { className: 'place' }, ...[['lib', '📚 借りた本'], ['home', '🏠 おうちの本']].map(([k, label]) =>
+    btn(label, () => { shelfPlace = k; shelfFilter = 'all'; dayListOpen = false; parent(); }, 'chip' + (k === shelfPlace ? ' on' : ''))));
   const card = el('section', { className: 'card' + (due && left <= 3 ? ' alert' : '') },
-    el('div', { className: 'due' }, due ? `返却 ${md(due)}（${weekday(due)}）` : '借りている本はありません',
+    el('div', { className: 'due' }, home1 ? 'おうちの本' : due ? `返却 ${md(due)}（${weekday(due)}）` : '借りている本はありません',
       due ? el('em', { textContent: left < 0 ? `${-left}日超過` : left === 0 ? '今日まで' : `あと${left}日` }) : null),
-    el('div', { className: 'stats' }, stat(`${shelf.length}冊`, '借りている'), stat(`${shelf.length - shelf.filter(unread).length}冊`, '読んだ'),
+    el('div', { className: 'stats' }, stat(`${shelf.length}冊`, home1 ? '持っている' : '借りている'), stat(`${shelf.length - shelf.filter(unread).length}冊`, '読んだ'),
       stat(`${shelf.reduce((a, b) => a + (b.price || 0), 0).toLocaleString()}円`, noPrice ? `定価計（${noPrice}冊除く）` : '定価計（税抜）')));
 
+  const add = home1 ? btn('➕ おうちの本を登録', addOwnPage, 'wide') : null;
   const calendar = btn('📅 読書カレンダー', () => calendarPage('', '', true), 'wide pink');
   const list = el('div');
   const chips = el('div', { className: 'chips' });
@@ -172,16 +178,19 @@ async function parent() {
     const hit = b => test(b) && (!q || [b.title, b.author, b.genre, ...(b.themes || [])].join(' ').toLowerCase().includes(q));
     const sorted = arr => arr.filter(hit).sort((a, b) => shelfFilter === 'often' ? of(b).reads - of(a).reads : a.title.localeCompare(b.title, 'ja'));
     chips.replaceChildren(...FILTERS.map(([k, label, f]) =>
-      btn(`${label} ${books.filter(f).length}`, () => { shelfFilter = k; draw(); }, 'chip' + (k === shelfFilter ? ' on' : ''))));
+      btn(`${label} ${mine.filter(f).length}`, () => { shelfFilter = k; draw(); }, 'chip' + (k === shelfFilter ? ' on' : ''))));
     const now = sorted(shelf), past = sorted(returned);
     list.replaceChildren(...now.map(b => bookRow(b, photos, of(b), events)),
-      past.length ? el('details', { open: Boolean(q) }, el('summary', { textContent: `返した本 ${past.length}冊` }), ...past.map(b => bookRow(b, photos, of(b), events))) : '',
+      past.length ? el('details', { open: Boolean(q) }, el('summary', { textContent: `${home1 ? '手放した本' : '返した本'} ${past.length}冊` }), ...past.map(b => bookRow(b, photos, of(b), events))) : '',
       now.length + past.length ? '' : el('p', { className: 'empty', textContent: '当てはまる本はありません' }));
   };
   const search = el('input', { type: 'search', placeholder: '書名・作者・テーマで探す', value: shelfQuery });
   search.oninput = () => { shelfQuery = search.value; draw(); };
   draw();
-  pShow('shelf', '本棚', card, calendar, search, chips, shelf.length ? dateBar(shelf.map(b => lastLoan(b).borrowed).sort()[0]) : null, list);
+  // 持っている本は、60日前までさかのぼれる
+  const from = new Date(); from.setDate(from.getDate() - 60);
+  const min = home1 ? from.toLocaleDateString('sv-SE') : shelf.map(b => lastLoan(b).borrowed).sort()[0];
+  pShow('shelf', '本棚', place, card, add, calendar, search, chips, shelf.length ? dateBar(min) : null, list);
   screen = () => { if (document.activeElement !== search && !dayListOpen) parent(); };
 }
 
@@ -205,22 +214,27 @@ async function detailPage(id) {
       el('p', { textContent: b.summary || '概要はまだありません' }),
       el('small', { textContent: b.infoSrc === 'guess' ? '※書名からの推定です' : b.infoSrc === 'memory' ? '※AIの知識からで、未確認です' : '' }),
       el('small', { textContent: editionNote(b) })),
-    onLoan(b) ? btn('🌙 寝かしつけで読んだ', async () => { if (!confirm(`「${b.title}」を寝かしつけで読んだ記録をつけますか？`)) return; await recordNight(id); detailPage(id); }, 'wide') : null,
+    readable(b) ? btn('🌙 寝かしつけで読んだ', async () => { if (!confirm(`「${b.title}」を寝かしつけで読んだ記録をつけますか？`)) return; await recordNight(id); detailPage(id); }, 'wide') : null,
     history,
     el('table', { className: 'facts' },
       fact('読んだ', `${s.reads}回${s.nights ? `（うち寝かしつけ ${s.nights}回）` : ''} ${FACES[s.face] || ''}`),
+      fact('場所', b.own === 'have' ? 'おうちの本' : b.own === 'gone' ? 'おうちの本（手放した）' : ''),
       fact('値段', b.price ? `${b.price.toLocaleString()}円（税抜）` : '未登録'),
       ...b.loans.slice().reverse().map(l => fact('借りた', `${l.borrowed} 〜 ${l.returned ? `${l.returned} 返却` : `期限 ${l.due}`}`)),
       fact('分類', [cLabel(b.ccode), b.ndc && `図書館 ${b.ndc}`].filter(Boolean).join('／')),
       fact('件名', (b.subjects || []).join('、')),
       fact('ISBN', b.isbn || '未登録'),
-      fact('図書館の番号', b.id)),
-    b.loans.length ? favCard(b, lastLoan(b), photos, events) : null,
+      fact('図書館の番号', b.own ? '' : b.id)),
+    favLoan(b) ? favCard(b, favLoan(b), photos, events) : null,
     voices.length ? el('section', { className: 'card' }, ...voices.map(playable)) : null,
     pages.length ? el('div', { className: 'photos' }, ...pages.map(p => zoomable(p.blob))) : null,
     btn('本の情報を直す', () => editPage(id), 'wide sub'),
     btn('裏のバーコードを読む（値段・ISBN）', () => backCode(id), 'wide' + (b.price && b.isbn ? ' sub' : '')),
-    btn(photos.some(p => p.book === id && p.type === 'cover') ? '表紙を撮り直す' : '表紙を撮る', () => shoot(id, 'cover', () => detailPage(id)), 'wide sub'));
+    btn(photos.some(p => p.book === id && p.type === 'cover') ? '表紙を撮り直す' : '表紙を撮る', () => shoot(id, 'cover', () => detailPage(id)), 'wide sub'),
+    b.own ? btn(b.own === 'have' ? '手放した（一覧から外す）' : 'おうちの本に戻す', async () => {
+      if (b.own === 'have' && !confirm(`「${b.title}」を一覧から外しますか？（読んだ記録は残ります）`)) return;
+      await setOwn(id, b.own === 'have' ? 'gone' : 'have'); shelfPlace = 'home'; parent();
+    }, 'wide sub') : null);
 }
 
 // 本の情報を手で直す。空欄にした項目は、元の値のまま
@@ -250,7 +264,7 @@ async function editPage(id) {
       if (!r) { msg.textContent = '見つかりません。裏表紙を見て入れてください'; return; }
       const yen = ((((r.onix || {}).ProductSupply || {}).SupplyDetail || {}).Price || [])[0];
       title.value = r.summary.title || title.value;
-      author.value = authorName((r.summary.author || '').split(' ').filter(Boolean)) || author.value;
+      author.value = authorName((r.summary.author || '').replace(/／\S*/g, '').split(' ').filter(Boolean)) || author.value;
       price.value = (yen && Number(yen.PriceAmount)) || price.value;
       msg.textContent = '入れました。確認して「保存」を押してください';
     } catch (e) { msg.textContent = '調べられません: ' + e.message; }
@@ -272,6 +286,77 @@ async function editPage(id) {
   }, 'wide');
   pShow('shelf', '本の情報を直す', btn('← もどる', () => detailPage(id), 'chip'),
     el('div', { className: 'edit' }, tl, al, il, search, msg, pl, gl, hl, sl), save);
+}
+
+/* ---------- おうちの本の登録 ---------- */
+async function setOwn(id, own) {
+  const b = await getBook(id);
+  b.own = own; b.updated = Date.now();
+  await put('books', b);
+  scheduleSync();
+}
+
+// 裏のバーコードを続けて写す。上の段（ISBN）で本を登録し、下の段（192…）があれば値段を入れる
+function addOwnPage() {
+  shelfPlace = 'home';
+  const video = cameraBox(), msg = el('p', { textContent: '裏のバーコード（978…）を写してください' }), list = el('div');
+  const added = [], seen = new Set();
+  let lastId = '';
+  const draw = async () => {
+    const photos = await all('photos');
+    const books = [];
+    for (const id of added) books.push(await getBook(id));
+    list.replaceChildren(...books.reverse().map(b => el('button', { className: 'row-item', onclick: () => detailPage(b.id) }, thumb(b, photos),
+      el('span', { className: 'main' }, el('b', { textContent: b.title }),
+        el('small', { textContent: [b.author, b.price ? `${b.price.toLocaleString()}円（税抜）` : '値段未登録'].filter(Boolean).join('・') })))));
+  };
+  const keep = async b => {
+    await put('books', b);
+    scheduleSync(); beep();
+    lastId = b.id; added.push(b.id);
+    await draw();
+  };
+  const addIsbn = async isbn => {
+    const id = 'o' + isbn, old = await getBook(id);
+    if (old && old.own === 'have') { lastId = id; msg.textContent = `「${old.title}」はもう登録されています`; return; }
+    if (old) { old.own = 'have'; old.updated = Date.now(); await keep(old); msg.textContent = `「${old.title}」をおうちの本に戻しました`; return; }
+    msg.textContent = '調べています…';
+    const b = { id, loans: [], own: 'have', isbn, title: '', author: '', price: 0, updated: Date.now() };
+    try {
+      const [r] = await (await fetch('https://api.openbd.jp/v1/get?isbn=' + isbn)).json();
+      if (r) {
+        const yen = ((((r.onix || {}).ProductSupply || {}).SupplyDetail || {}).Price || [])[0];
+        b.title = r.summary.title || '';
+        b.author = authorName((r.summary.author || '').replace(/／\S*/g, '').split(' ').filter(Boolean));
+        b.price = (yen && Number(yen.PriceAmount)) || 0;
+      }
+    } catch (e) { /* 調べられなくても登録はする */ }
+    const known = Boolean(b.title);
+    if (!known) b.title = `書名未入力（${isbn.slice(-4)}）`;
+    await keep(b);
+    msg.textContent = known ? `「${b.title}」を登録しました。次の本をどうぞ` : '登録しましたが、書名が分かりません。下の行を押して入れてください';
+  };
+  const start = () => withCamera(scan(video, async text => {
+    if (!eanOk(text)) return false;
+    if (/^97[89]/.test(text)) {
+      if (!seen.has(text)) { seen.add(text); await addIsbn(text); }
+    } else if (/^192/.test(text) && lastId) {
+      const b = await getBook(lastId), price = Number(text.slice(7, 12));
+      if (b && price && !b.price) { b.price = price; b.ccode = text.slice(3, 7); b.updated = Date.now(); await put('books', b); scheduleSync(); beep(); await draw(); }
+    }
+    return false;
+  }), msg);
+  const title = el('input', { placeholder: 'バーコードがない本は、書名を入れて追加' });
+  const manual = btn('書名で追加', async () => {
+    if (!title.value.trim()) return;
+    await keep({ id: 'o-' + crypto.randomUUID(), loans: [], own: 'have', isbn: '', title: title.value.trim(), author: '', price: 0, updated: Date.now() });
+    msg.textContent = '追加しました。下の行を押すと、表紙を撮れます';
+    title.value = '';
+  }, 'wide sub');
+  pShow('shelf', 'おうちの本を登録', btn('← 本棚にもどる', parent, 'chip'), msg, video,
+    btn('内側／外側カメラ', () => { localStorage.setItem('facing', facing() === 'user' ? 'environment' : 'user'); start(); }, 'chip'),
+    list, el('div', { className: 'edit' }, title), manual);
+  start();
 }
 
 async function returnCheck() {
