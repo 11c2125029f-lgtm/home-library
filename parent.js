@@ -8,14 +8,20 @@ const recDay = () => recDate || today();
 const yesterday = () => { const d = new Date(); d.setDate(d.getDate() - 1); return d.toLocaleDateString('sv-SE'); };
 
 // 記録する日を選ぶ帯。今日以外のときは色を変えて、間違いを防ぐ
+// iPhoneの日付入力は、月を送っただけで日付が確定して「今日」に戻ることがあるので、日付のボタンを並べる
+let dayListOpen = false;
 function dateBar(min) {
-  const day = recDay(), choose = d => () => { recDate = d === today() ? '' : d; parent(); };
-  const input = el('input', { type: 'date', value: day, min, max: today(), ariaLabel: '日付を選ぶ' });
-  input.onchange = () => { if (input.value && input.value <= today() && input.value >= min) choose(input.value)(); else parent(); };
+  const day = recDay(), choose = d => () => { recDate = d === today() ? '' : d; dayListOpen = false; parent(); };
+  const days = [];
+  for (const d = new Date(`${today()}T12:00:00`); d.toLocaleDateString('sv-SE') >= min; d.setDate(d.getDate() - 1)) days.push(d.toLocaleDateString('sv-SE'));
+  const list = el('div', { className: 'days', hidden: !dayListOpen }, ...days.map(d => btn(`${md(d)}（${weekday(d)}）`, choose(d), 'chip' + (d === day ? ' on' : ''))));
+  const other = day !== today() && day !== yesterday();
   return el('section', { className: 'datebar' + (recDate ? ' past' : '') },
     el('b', { textContent: recDate ? `${md(day)}（${weekday(day)}）の記録をつけています` : '記録する日：今日' }),
     el('div', null, btn('今日', choose(today()), 'chip' + (day === today() ? ' on' : '')),
-      btn('昨日', choose(yesterday()), 'chip' + (day === yesterday() ? ' on' : '')), input),
+      btn('昨日', choose(yesterday()), 'chip' + (day === yesterday() ? ' on' : '')),
+      btn(other ? `${md(day)} ▾` : 'ほかの日 ▾', () => { dayListOpen = !dayListOpen; list.hidden = !dayListOpen; }, 'chip' + (other ? ' on' : ''))),
+    list,
     el('small', { textContent: '本の右の⭐か🌙を押すと、この日の記録になります（寝かしつけは1晩1回）' }));
 }
 
@@ -32,7 +38,7 @@ function toast(text, event) {
 
 // 見出し、中身、下のタブをそろえて表示する
 function pShow(tab, title, ...nodes) {
-  if (title !== '本棚') recDate = ''; // 本棚を離れたら、記録する日は今日に戻す
+  if (title !== '本棚') { recDate = ''; dayListOpen = false; } // 本棚を離れたら、記録する日は今日に戻す
   show(el('div', { className: 'p' },
     el('header', { className: 'phead' }, el('h1', { textContent: title }), btn('🏠 子どもの画面', home, 'chip')),
     ...nodes,
@@ -176,7 +182,7 @@ async function parent() {
   search.oninput = () => { shelfQuery = search.value; draw(); };
   draw();
   pShow('shelf', '本棚', card, calendar, search, chips, shelf.length ? dateBar(shelf.map(b => lastLoan(b).borrowed).sort()[0]) : null, list);
-  screen = () => { if (!['search', 'date'].includes(document.activeElement.type)) parent(); };
+  screen = () => { if (document.activeElement !== search && !dayListOpen) parent(); };
 }
 
 async function detailPage(id) {

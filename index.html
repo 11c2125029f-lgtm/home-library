@@ -105,7 +105,7 @@
   .datebar { position:sticky; top:0; z-index:4; background:#fff; border:2px solid #d5cfe6; border-radius:14px; padding:8px 10px; margin:8px 0; }
   .datebar.past { background:#fff1c9; border-color:#f0a020; }
   .datebar > div { display:flex; gap:8px; align-items:center; margin:6px 0 2px; }
-  .datebar input[type=date] { flex:1; min-width:0; margin:0; font-size:16px; padding:9px; border:1px solid #d5cfe6; border-radius:12px; background:#fff; color:#333; -webkit-appearance:none; appearance:none; min-height:44px; }
+  .datebar > div.days { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; max-height:38vh; overflow-y:auto; } .datebar > div.days[hidden] { display:none; }
   .datebar small { display:block; color:#6b6b75; font-size:12px; }
   .toast { position:fixed; left:10px; right:10px; bottom:76px; z-index:6; display:flex; gap:10px; align-items:center; justify-content:space-between; background:#333; color:#fff; border-radius:12px; padding:8px 12px; font-size:14px; }
   .p label.row-item { cursor:pointer; }
