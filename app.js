@@ -257,7 +257,7 @@ const playable = p => el('div', { className: 'voice' },
 
 /* ---------- 新しい版への切り替え ---------- */
 // 開きっぱなしや端末に残った古い画面のままにならないよう、版が変わっていたら読み直す
-const VERSION = '20270101-1414';
+const VERSION = '20270102-1136';
 async function checkUpdate() {
   try {
     const { v } = await (await fetch('version.json', { cache: 'no-store' })).json();
@@ -308,6 +308,7 @@ const localDay = iso => new Date(iso).toLocaleDateString('sv-SE');
 const jpDate = d => `${Number(d.slice(0, 4))}年${Number(d.slice(5, 7))}月${Number(d.slice(8))}日`;
 
 async function home() {
+  recDate = '';
   const [books, events, photos] = await Promise.all([all('books'), liveEvents(), all('photos')]);
   const st = stateOf(events);
   const shelf = books.filter(onLoan);
@@ -439,15 +440,23 @@ async function undoRead(event) {
   scheduleSync();
 }
 
-// 寝かしつけで読んだ記録。1冊につき1日1回を積み重ねる。直前(30分以内)の⭐は🌙に置き換えて、2回に数えない
-async function recordNight(id) {
-  const reads = (await liveEvents()).filter(e => e.book === id && e.type === 'read').sort((a, b) => a.at.localeCompare(b.at));
-  if (reads.some(e => e.value === 'night' && localDay(e.at) === today())) return;
-  const last = reads.pop();
-  const recent = last && Date.now() - Date.parse(last.at) < 30 * 60 * 1000;
-  if (recent) await undoRead(last);
-  await put('events', { uid: crypto.randomUUID(), book: id, type: 'read', value: 'night', at: new Date().toISOString(), was: recent ? last.at : '' });
+// 日付を指定した記録の時刻。過去の日は、昼の読書は12時、寝かしつけは21時とする
+const readAt = (date, hour) => date === today() ? new Date().toISOString() : new Date(`${date}T${hour}:00:00`).toISOString();
+async function putRead(id, value, at, was) {
+  const e = { uid: crypto.randomUUID(), book: id, type: 'read', value, at, was: was || '' };
+  await put('events', e);
   scheduleSync();
+  return e;
+}
+// 寝かしつけで読んだ記録。1冊につき1日1回を積み重ねる。今日の分は、直前(30分以内)の⭐を🌙に置き換えて2回に数えない
+// 付けた記録を返す（その日の分がもうあれば null）
+async function recordNight(id, date = today()) {
+  const reads = (await liveEvents()).filter(e => e.book === id && e.type === 'read').sort((a, b) => a.at.localeCompare(b.at));
+  if (reads.some(e => e.value === 'night' && localDay(e.at) === date)) return null;
+  const last = reads.pop();
+  const recent = date === today() && last && Date.now() - Date.parse(last.at) < 30 * 60 * 1000;
+  if (recent) await undoRead(last);
+  return putRead(id, 'night', readAt(date, 21), recent ? last.at : '');
 }
 // 子どもが間違って押さないように、1秒の長押しで記録する
 function nightButton(id) {

@@ -3,8 +3,36 @@ const TABS = [['shelf', '📚', '本棚', () => parent()], ['borrow', '📷', '�
   ['return', '✅', '返す', () => returnCheck()], ['settings', '⚙️', '設定', () => settingsPage()]];
 const isParentDevice = () => localStorage.getItem('role') === 'parent';
 
+let recDate = ''; // 本棚で記録する日（空は今日）
+const recDay = () => recDate || today();
+const yesterday = () => { const d = new Date(); d.setDate(d.getDate() - 1); return d.toLocaleDateString('sv-SE'); };
+
+// 記録する日を選ぶ帯。今日以外のときは色を変えて、間違いを防ぐ
+function dateBar(min) {
+  const day = recDay(), choose = d => () => { recDate = d === today() ? '' : d; parent(); };
+  const input = el('input', { type: 'date', value: day, min, max: today(), ariaLabel: '日付を選ぶ' });
+  input.onchange = () => { if (input.value && input.value <= today() && input.value >= min) choose(input.value)(); else parent(); };
+  return el('section', { className: 'datebar' + (recDate ? ' past' : '') },
+    el('b', { textContent: recDate ? `${md(day)}（${weekday(day)}）の記録をつけています` : '記録する日：今日' }),
+    el('div', null, btn('今日', choose(today()), 'chip' + (day === today() ? ' on' : '')),
+      btn('昨日', choose(yesterday()), 'chip' + (day === yesterday() ? ' on' : '')), input),
+    el('small', { textContent: '本の右の⭐か🌙を押すと、この日の記録になります（寝かしつけは1晩1回）' }));
+}
+
+// 押した直後に「元に戻す」を出す
+function toast(text, event) {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const t = el('div', { className: 'toast' }, el('span', { textContent: text }), btn('元に戻す', async () => {
+    const y = scrollY;
+    await undoRead(event); scheduleSync(); await parent(); scrollTo(0, y);
+  }, 'chip'));
+  document.querySelector('.p').append(t);
+  setTimeout(() => t.remove(), 7000);
+}
+
 // 見出し、中身、下のタブをそろえて表示する
 function pShow(tab, title, ...nodes) {
+  if (title !== '本棚') recDate = ''; // 本棚を離れたら、記録する日は今日に戻す
   show(el('div', { className: 'p' },
     el('header', { className: 'phead' }, el('h1', { textContent: title }), btn('🏠 子どもの画面', home, 'chip')),
     ...nodes,
@@ -78,23 +106,35 @@ async function favPage() {
     btn('返却チェックへ進む', returnCheck, 'wide'));
 }
 
-function bookRow(b, photos, s) {
+function bookRow(b, photos, s, events) {
+  const stars = s.reads - (s.nights || 0);
+  const counts = [stars ? `⭐${stars}` : '', s.nights ? `🌙${s.nights}` : '', s.fav || '', FACES[s.face] || ''].filter(Boolean).join(' ');
   const row = el('button', { className: 'row-item', onclick: () => detailPage(b.id) },
     thumb(b, photos),
     el('span', { className: 'main' }, el('b', { textContent: b.title }),
       el('small', { textContent: [b.author, b.genre].filter(Boolean).join('・') || '情報なし' }),
-      el('small', { className: 'yen', textContent: b.price ? `${b.price.toLocaleString()}円（税抜）` : '値段未登録' })),
-    el('span', { className: 'side' }, s.reads > (s.nights || 0) ? `⭐${s.reads - (s.nights || 0)}` : '', s.nights ? ` 🌙${s.nights}` : '', el('br'), s.fav || '', FACES[s.face] || ''));
+      el('small', { className: 'yen', textContent: b.price ? `${b.price.toLocaleString()}円（税抜）` : '値段未登録' }),
+      counts ? el('small', { className: 'counts', textContent: counts }) : null));
   if (!onLoan(b)) return row;
-  // 寝かしつけの🌙は、一覧で続けて押せるようにする。今日の分が付くと色が変わる。取り消しは本の詳細で行う
-  const moon = el('button', { className: 'moon' + (s.tonight ? ' on' : ''), textContent: '🌙', ariaLabel: `${b.title} を今夜の寝かしつけで読んだ`, disabled: Boolean(s.tonight) });
-  const wrap = el('div', { className: 'rowwrap' }, row, moon);
-  moon.onclick = async () => {
-    moon.disabled = true;
-    await recordNight(b.id);
-    const events = await liveEvents();
-    wrap.replaceWith(bookRow(b, photos, { reads: 0, face: '', ...stateOf(events)[b.id], fav: favMark(favOf(events, b, lastLoan(b))) }));
+  // 一覧で続けて押せるように、⭐と🌙を行の右に置く。取り消しは「元に戻す」か本の詳細で行う
+  const day = recDay(), mine = events.filter(e => e.book === b.id && e.type === 'read' && localDay(e.at) === day);
+  const night = mine.some(e => e.value === 'night'), star = mine.some(e => e.value !== 'night');
+  const early = day < lastLoan(b).borrowed; // 借りる前の日には付けられない
+  const wrap = el('div', { className: 'rowwrap' });
+  const act = (icon, cls, on, label, disabled, run) => {
+    const button = el('button', { className: cls + (on ? ' on' : ''), textContent: icon, ariaLabel: `${b.title} ${label}`, disabled });
+    button.onclick = async () => {
+      button.disabled = true;
+      const added = await run();
+      const now = await liveEvents();
+      wrap.replaceWith(bookRow(b, photos, { reads: 0, face: '', ...stateOf(now)[b.id], fav: favMark(favOf(now, b, lastLoan(b))) }, now));
+      if (added) toast(`${icon}「${b.title}」に${md(day)}の記録をつけました`, added);
+    };
+    return button;
   };
+  wrap.append(row,
+    act('⭐', 'star', star, 'を読んだ', early, () => putRead(b.id, '', readAt(day, 12))),
+    act('🌙', 'moon', night, 'を寝かしつけで読んだ', early || night, () => recordNight(b.id, day)));
   return wrap;
 }
 
@@ -128,15 +168,15 @@ async function parent() {
     chips.replaceChildren(...FILTERS.map(([k, label, f]) =>
       btn(`${label} ${books.filter(f).length}`, () => { shelfFilter = k; draw(); }, 'chip' + (k === shelfFilter ? ' on' : ''))));
     const now = sorted(shelf), past = sorted(returned);
-    list.replaceChildren(...now.map(b => bookRow(b, photos, of(b))),
-      past.length ? el('details', { open: Boolean(q) }, el('summary', { textContent: `返した本 ${past.length}冊` }), ...past.map(b => bookRow(b, photos, of(b)))) : '',
+    list.replaceChildren(...now.map(b => bookRow(b, photos, of(b), events)),
+      past.length ? el('details', { open: Boolean(q) }, el('summary', { textContent: `返した本 ${past.length}冊` }), ...past.map(b => bookRow(b, photos, of(b), events))) : '',
       now.length + past.length ? '' : el('p', { className: 'empty', textContent: '当てはまる本はありません' }));
   };
   const search = el('input', { type: 'search', placeholder: '書名・作者・テーマで探す', value: shelfQuery });
   search.oninput = () => { shelfQuery = search.value; draw(); };
   draw();
-  pShow('shelf', '本棚', card, calendar, search, chips, el('p', { className: 'note', textContent: '寝かしつけで読んだ本は、右の🌙を押します（1晩1回ずつ増えます）。まちがえたら、本を開いて「読んだ記録」から取り消せます' }), list);
-  screen = () => { if (document.activeElement !== search) parent(); };
+  pShow('shelf', '本棚', card, calendar, search, chips, shelf.length ? dateBar(shelf.map(b => lastLoan(b).borrowed).sort()[0]) : null, list);
+  screen = () => { if (!['search', 'date'].includes(document.activeElement.type)) parent(); };
 }
 
 async function detailPage(id) {
